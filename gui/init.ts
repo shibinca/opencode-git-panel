@@ -1,17 +1,32 @@
 import plugin from "@opencode/plugin"
 import ui from "@opencode/ui"
-import type { PullRequestDetail, PullRequestDiff, PullRequestFilter, PullRequestList, RepoInfo } from "../src/types"
-import { isWebUrl, pullRequestNote, reviewPrompt } from "./format"
-import type { DetailTab } from "./views"
+import type {
+  IssueDetail,
+  IssueFilter,
+  IssueList,
+  PullRequestDetail,
+  PullRequestDiff,
+  PullRequestFilter,
+  PullRequestList,
+  RepoInfo,
+} from "../src/types"
+import { issueNote, isWebUrl, pullRequestNote } from "./format"
+import type { DetailTab, IssueTab, Section } from "./views"
 import {
+  ISSUE_FILTERS,
+  PULL_REQUEST_FILTERS,
   commentsTab,
   diffTab,
   filterBar,
   header,
+  issueHeader,
+  issueList,
+  issueOverviewTab,
   message,
   overviewTab,
   pullRequestHeader,
   pullRequestList,
+  sectionTabs,
 } from "./views"
 
 type Load<T> = { tag: "loading" } | { tag: "ready"; value: T } | { tag: "error"; message: string }
@@ -24,13 +39,21 @@ type Selected = {
   diff?: Load<{ document: DiffDocument; omittedFiles: number }>
 }
 
+type SelectedIssue = { number: number; tab: IssueTab; detail: Load<IssueDetail> }
+
 type DirectoryState = {
   /** Kept while the list reloads, so the header stays in place. */
   repo?: RepoInfo
+  section: Section
   filter: PullRequestFilter
   list: Load<PullRequestList>
   /** The open pull request. Without one, the panel shows the list. */
   selected?: Selected
+  issueFilter: IssueFilter
+  /** Loaded when the Issues section is first opened. */
+  issues?: Load<IssueList>
+  /** The open issue. Only set in the Issues section. */
+  selectedIssue?: SelectedIssue
 }
 
 /**
@@ -52,6 +75,8 @@ export default plugin.defineWindow((ctx) => {
 
   const changed = ctx.CreateSignal()
   const states = new Map<string, DirectoryState>()
+  /** Every prompt line the panel has added to a composer. */
+  const suggestedPrompts = new Set<string>()
 
   async function call<T>(directory: string, method: string, input: object): Promise<Load<T>> {
     const send = () =>
@@ -122,8 +147,36 @@ export default plugin.defineWindow((ctx) => {
     })
   }
 
+  function loadIssues(directory: string, state: DirectoryState, force = false) {
+    const loading: Load<IssueList> = { tag: "loading" }
+    state.issues = loading
+    task.spawn(async () => {
+      const issues = await call<IssueList>(directory, "listIssues", { state: state.issueFilter, force })
+      if (state.issues !== loading) return
+      state.issues = issues
+      if (issues.tag === "ready") state.repo = issues.value.repo
+      changed.Fire()
+    })
+  }
+
+  function loadIssue(directory: string, state: DirectoryState, number: number, tab: IssueTab = "overview") {
+    const selected: SelectedIssue = { number, tab, detail: { tag: "loading" } }
+    state.selectedIssue = selected
+    task.spawn(async () => {
+      const result = await call<{ detail: IssueDetail }>(directory, "getIssue", { number })
+      if (state.selectedIssue !== selected) return
+      selected.detail = result.tag === "ready" ? { tag: "ready", value: result.value.detail } : result
+      changed.Fire()
+    })
+  }
+
   function open(directory: string): DirectoryState {
-    const state: DirectoryState = { filter: "open", list: { tag: "loading" } }
+    const state: DirectoryState = {
+      section: "pull-requests",
+      filter: "open",
+      list: { tag: "loading" },
+      issueFilter: "open",
+    }
     states.set(directory, state)
     loadList(directory, state)
     return state
@@ -134,7 +187,9 @@ export default plugin.defineWindow((ctx) => {
     if (!connected) return
     states.forEach((state, directory) => {
       if (state.list.tag === "error") loadList(directory, state)
-      const { selected } = state
+      if (state.issues?.tag === "error") loadIssues(directory, state)
+      const { selected, selectedIssue } = state
+      if (selectedIssue?.detail.tag === "error") loadIssue(directory, state, selectedIssue.number, selectedIssue.tab)
       if (selected?.detail.tag === "error" || selected?.diff?.tag === "error")
         loadDetail(directory, state, selected.number, selected.tab)
     })
@@ -146,26 +201,119 @@ export default plugin.defineWindow((ctx) => {
     else Toast.Info("Only web links can be opened")
   }
 
-  function attach(repo: RepoInfo, pr: PullRequestDetail, prompt?: string) {
-    const isEmpty = !Composer.Text().trim()
-    const id = Composer.AttachNote({
-      title: `PR #${pr.number}: ${pr.title}`,
-      text: pullRequestNote(repo, pr),
-      href: pr.url,
-    })
-    if (!id) {
-      Toast.Error("Could not attach the pull request", "Open a session with a composer first.")
+  /** Attaches a note and suggests a prompt. The user edits and sends it. */
+  function attach(note: { title: string; text: string; href: string }, prompt: string) {
+    if (!Composer.AttachNote(note)) {
+      Toast.Error("Could not attach the note", "Open a session with a composer first.")
       return
     }
-    // Never mix the prompt into something the user is already writing.
-    if (prompt && isEmpty) Composer.InsertText(prompt)
+    const lines = Composer.Text().split("\n").map((line) => line.trim()).filter(Boolean)
+    // Only add to an empty composer or below our own lines, never to what the user wrote.
+    if (lines.every((line) => suggestedPrompts.has(line)) && !lines.includes(prompt)) {
+      Composer.SetText([...lines, prompt].join("\n"))
+      suggestedPrompts.add(prompt)
+    }
     Composer.Focus()
+  }
+
+  function attachPullRequest(repo: RepoInfo, pr: PullRequestDetail) {
+    attach(
+      { title: `PR #${pr.number}: ${pr.title}`, text: pullRequestNote(repo, pr), href: pr.url },
+      `Review pull request #${pr.number} for bugs, risky changes and missing tests.`,
+    )
+  }
+
+  function attachIssue(repo: RepoInfo, issue: IssueDetail) {
+    attach(
+      { title: `Issue #${issue.number}: ${issue.title}`, text: issueNote(repo, issue), href: issue.url },
+      `Investigate issue #${issue.number}, find the likely cause and suggest a fix.`,
+    )
+  }
+
+  function backButton(view: View, onBack: () => void): UiNode {
+    return ui.row({ w: "full", px: 16, pb: 8 }, [
+      ui.button({
+        text: "Back",
+        icon: "arrow-left",
+        size: "small",
+        variant: "ghost",
+        onPress: view.Handler(() => {
+          onBack()
+          changed.Fire()
+        }),
+      }),
+    ])
+  }
+
+  function sections(view: View, directory: string, state: DirectoryState): UiNode {
+    return sectionTabs(view, state.section, (section) => {
+      state.section = section
+      if (section === "issues" && !state.issues) loadIssues(directory, state)
+      changed.Fire()
+    })
+  }
+
+  function issuesView(view: View, directory: string, state: DirectoryState, version: number): (UiNode | null)[] {
+    const { issues } = state
+    if (state.repo && !state.repo.issuesEnabled)
+      return [sections(view, directory, state), message("Issues are turned off for this repository.")]
+    return [
+      sections(view, directory, state),
+      filterBar(view, ISSUE_FILTERS, state.issueFilter, (filter) => {
+        state.issueFilter = filter
+        loadIssues(directory, state)
+        changed.Fire()
+      }),
+      issues?.tag === "loading" ? message("Loading issues…") : null,
+      issues?.tag === "error" ? message(issues.message) : null,
+      issues?.tag === "ready" && issues.value.hasMore ? message(`Showing the newest ${issues.value.items.length}.`) : null,
+      issues?.tag === "ready"
+        ? issueList(view, {
+            items: issues.value.items,
+            filter: state.issueFilter,
+            version,
+            onSelect: (number) => {
+              loadIssue(directory, state, number)
+              changed.Fire()
+            },
+          })
+        : null,
+    ]
+  }
+
+  function issueView(view: View, state: DirectoryState, selected: SelectedIssue, version: number): (UiNode | null)[] {
+    const { repo } = state
+    const { detail } = selected
+    return [
+      backButton(view, () => {
+        state.selectedIssue = undefined
+      }),
+      detail.tag === "loading" ? message("Loading issue…") : null,
+      detail.tag === "error" ? message(detail.message) : null,
+      ...(detail.tag === "ready" && repo
+        ? [
+            issueHeader(view, detail.value, {
+              tab: selected.tab,
+              onTab: (tab) => {
+                selected.tab = tab
+                changed.Fire()
+              },
+              onAttach: () => attachIssue(repo, detail.value),
+              onOpen: openUrl,
+            }),
+            selected.tab === "overview"
+              ? issueOverviewTab(view, detail.value, openUrl)
+              : commentsTab(view, detail.value.comments, version, openUrl),
+          ]
+        : []),
+    ]
   }
 
   function listView(view: View, directory: string, state: DirectoryState, version: number): (UiNode | null)[] {
     const { list } = state
     return [
-      filterBar(view, state.filter, (filter) => {
+      sections(view, directory, state),
+      filterBar(view, PULL_REQUEST_FILTERS, state.filter, (filter) => {
         state.filter = filter
         loadList(directory, state)
         changed.Fire()
@@ -205,18 +353,7 @@ export default plugin.defineWindow((ctx) => {
     const { repo } = state
     const { detail } = selected
     return [
-      ui.row({ w: "full", px: 16, pb: 8 }, [
-        ui.button({
-          text: "Back",
-          icon: "arrow-left",
-          size: "small",
-          variant: "ghost",
-          onPress: view.Handler(() => {
-            closeDetail(state)
-            changed.Fire()
-          }),
-        }),
-      ]),
+      backButton(view, () => closeDetail(state)),
       detail.tag === "loading" ? message("Loading pull request…") : null,
       detail.tag === "error" ? message(detail.message) : null,
       ...(detail.tag === "ready" && repo
@@ -228,14 +365,35 @@ export default plugin.defineWindow((ctx) => {
                 if (tab === "diff" && !selected.diff) loadDiff(directory, state, selected)
                 changed.Fire()
               },
-              onAttach: () => attach(repo, detail.value),
-              onReview: () => attach(repo, detail.value, reviewPrompt(repo, detail.value)),
+              onAttach: () => attachPullRequest(repo, detail.value),
               onOpen: openUrl,
             }),
             ...tabView(view, selected, detail.value, version),
           ]
         : []),
     ]
+  }
+
+  function content(view: View, directory: string, state: DirectoryState, version: number): (UiNode | null)[] {
+    if (state.selectedIssue) return issueView(view, state, state.selectedIssue, version)
+    if (state.selected) return detailView(view, directory, state, state.selected, version)
+    if (state.section === "issues") return issuesView(view, directory, state, version)
+    return listView(view, directory, state, version)
+  }
+
+  function isLoading({ selectedIssue, selected, section, issues, list }: DirectoryState): boolean {
+    if (selectedIssue) return selectedIssue.detail.tag === "loading"
+    if (selected) return selected.detail.tag === "loading" || selected.diff?.tag === "loading"
+    return (section === "issues" ? issues : list)?.tag === "loading"
+  }
+
+  function refresh(directory: string, state: DirectoryState) {
+    const { selectedIssue, selected } = state
+    if (selectedIssue) loadIssue(directory, state, selectedIssue.number, selectedIssue.tab)
+    else if (selected) loadDetail(directory, state, selected.number, selected.tab)
+    else if (state.section === "issues") loadIssues(directory, state, true)
+    else loadList(directory, state, true)
+    changed.Fire()
   }
 
   ctx.AddCommand({
@@ -254,22 +412,15 @@ export default plugin.defineWindow((ctx) => {
       const { directory } = props
       const version = changed.Version()
       const state = states.get(directory) ?? open(directory)
-      const { selected } = state
       return view.Memo("panel", `${directory}:${version}`, () =>
         ui.col({ w: "full", h: "full", fill: "bg-base" }, [
           header(view, {
             repo: state.repo,
-            loading: selected
-              ? selected.detail.tag === "loading" || selected.diff?.tag === "loading"
-              : state.list.tag === "loading",
-            onRefresh: () => {
-              if (selected) loadDetail(directory, state, selected.number, selected.tab)
-              else loadList(directory, state, true)
-              changed.Fire()
-            },
+            loading: isLoading(state),
+            onRefresh: () => refresh(directory, state),
             onOpen: openUrl,
           }),
-          ...(selected ? detailView(view, directory, state, selected, version) : listView(view, directory, state, version)),
+          ...content(view, directory, state, version),
         ]),
       )
     },

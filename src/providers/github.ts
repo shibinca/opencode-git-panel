@@ -2,6 +2,10 @@ import type {
   CheckState,
   CheckSummary,
   Comment,
+  IssueDetail,
+  IssueFilter,
+  IssueList,
+  IssueSummary,
   PullRequestDetail,
   PullRequestDiff,
   PullRequestFilter,
@@ -14,7 +18,7 @@ import { run } from "./exec.js"
 const REPO_TTL_MS = 60_000
 const repoCache = new Map<string, { repo: RepoInfo; expires: number }>()
 
-const LIST_QUERY = `
+const PULL_REQUESTS_QUERY = `
 query($owner: String!, $name: String!, $states: [PullRequestState!]) {
   repository(owner: $owner, name: $name) {
     pullRequests(first: 20, states: $states, orderBy: { field: CREATED_AT, direction: DESC }) {
@@ -30,7 +34,23 @@ query($owner: String!, $name: String!, $states: [PullRequestState!]) {
   }
 }`
 
-const DETAIL_FIELDS =
+const ISSUES_QUERY = `
+query($owner: String!, $name: String!, $states: [IssueState!]) {
+  repository(owner: $owner, name: $name) {
+    issues(first: 20, states: $states, orderBy: { field: CREATED_AT, direction: DESC }) {
+      pageInfo { hasNextPage }
+      nodes {
+        number title state url author { login } createdAt updatedAt
+        comments { totalCount }
+        labels(first: 20) { nodes { name } }
+      }
+    }
+  }
+}`
+
+const ISSUE_FIELDS = "number,title,state,url,author,createdAt,updatedAt,labels,body,assignees,comments"
+
+const PULL_REQUEST_FIELDS =
   "number,title,state,isDraft,url,author,headRefName,baseRefName,labels,reviewDecision,additions,deletions,changedFiles,createdAt,updatedAt,body,mergeable,statusCheckRollup,files,comments,reviews"
 
 // Desktop's `Diff.FromPatch` throws above 64 files, 10,000 lines in a file, or 2 MiB.
@@ -168,6 +188,39 @@ export function parsePullRequest(json: string, inlineJson: string): PullRequestD
   }
 }
 
+function parseIssueBase(data: any) {
+  return {
+    number: data.number,
+    title: data.title,
+    state: data.state,
+    url: data.url,
+    author: login(data.author),
+    createdAt: data.createdAt,
+    updatedAt: data.updatedAt,
+  }
+}
+
+export function parseIssueList(json: string): Omit<IssueList, "repo"> {
+  const { nodes, pageInfo } = JSON.parse(json).data.repository.issues
+  const items = nodes.map((node: any): IssueSummary => ({
+    ...parseIssueBase(node),
+    labels: node.labels.nodes.map((label: any) => label.name),
+    commentCount: node.comments.totalCount,
+  }))
+  return { items, hasMore: pageInfo.hasNextPage }
+}
+
+export function parseIssue(json: string): IssueDetail {
+  const data = JSON.parse(json)
+  return {
+    ...parseIssueBase(data),
+    labels: data.labels.map((label: any) => label.name),
+    body: data.body ?? "",
+    assignees: data.assignees.map(login),
+    comments: parseComments(data.comments, [], []),
+  }
+}
+
 /** `gh repo view` picks the repo: `gh repo set-default` if set, otherwise `upstream` before `origin`. */
 export async function getRepoInfo(cwd: string, force = false): Promise<RepoInfo> {
   const cached = repoCache.get(cwd)
@@ -182,20 +235,37 @@ export async function getRepoInfo(cwd: string, force = false): Promise<RepoInfo>
   return repo
 }
 
-export async function listPullRequests(cwd: string, state: PullRequestFilter, force?: boolean): Promise<PullRequestList> {
-  const repo = await getRepoInfo(cwd, force)
+/** Runs one of the list queries. "all" leaves out the state filter. */
+function queryList(cwd: string, repo: RepoInfo, query: string, state: string): Promise<string> {
   const [owner, name] = repo.nameWithOwner.split("/")
   const args = ["api", "graphql", "--hostname", repo.host, "-f", `owner=${owner}`, "-f", `name=${name}`]
   if (state !== "all") args.push("-f", `states[]=${state.toUpperCase()}`)
-  const json = await run("gh", [...args, "-f", `query=${LIST_QUERY}`], cwd)
-  return { repo, ...parsePullRequestList(json) }
+  return run("gh", [...args, "-f", `query=${query}`], cwd)
+}
+
+export async function listPullRequests(cwd: string, state: PullRequestFilter, force?: boolean): Promise<PullRequestList> {
+  const repo = await getRepoInfo(cwd, force)
+  return { repo, ...parsePullRequestList(await queryList(cwd, repo, PULL_REQUESTS_QUERY, state)) }
+}
+
+export async function listIssues(cwd: string, state: IssueFilter, force?: boolean): Promise<IssueList> {
+  const repo = await getRepoInfo(cwd, force)
+  // GitHub keeps old issues when Issues are turned off, so don't list them.
+  if (!repo.issuesEnabled) return { repo, items: [], hasMore: false }
+  return { repo, ...parseIssueList(await queryList(cwd, repo, ISSUES_QUERY, state)) }
+}
+
+export async function getIssue(cwd: string, number: number): Promise<IssueDetail> {
+  const repo = await getRepoInfo(cwd)
+  const repoFlag = `${repo.host}/${repo.nameWithOwner}`
+  return parseIssue(await run("gh", ["issue", "view", String(number), "-R", repoFlag, "--json", ISSUE_FIELDS], cwd))
 }
 
 export async function getPullRequest(cwd: string, number: number): Promise<PullRequestDetail> {
   const repo = await getRepoInfo(cwd)
   const inlinePath = `repos/${repo.nameWithOwner}/pulls/${number}/comments?per_page=100`
   const [json, inlineJson] = await Promise.all([
-    run("gh", ["pr", "view", String(number), "-R", `${repo.host}/${repo.nameWithOwner}`, "--json", DETAIL_FIELDS], cwd),
+    run("gh", ["pr", "view", String(number), "-R", `${repo.host}/${repo.nameWithOwner}`, "--json", PULL_REQUEST_FIELDS], cwd),
     run("gh", ["api", "--hostname", repo.host, inlinePath, "--paginate"], cwd),
   ])
   return parsePullRequest(json, inlineJson)

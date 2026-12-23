@@ -24,7 +24,7 @@
    - Inspect an Issue's metadata (author, assignees, labels, state), Markdown description, and comments.
 4. **"Send to OpenCode" workflow**:
    - Attach a PR or Issue (metadata, body, URL, changed file list, and recent comments) directly to the active OpenCode session's composer as a structured note card (`Composer.AttachNote`) marked clearly as **untrusted quoted external content**, and focus the composer without ever auto-sending.
-   - Provide quick composer presets (*Attach Context*, *Ask to Review*, *Investigate / Fix*).
+   - Provide one button each: *Review in OpenCode* for PRs and *Investigate in OpenCode* for Issues. It attaches the note and, if the user hasn't typed anything, adds a one-line prompt they can edit before sending. Attaching several items adds one line for each.
 5. **Forge-agnostic naming & clean boundary**:
    - Use neutral naming (`opencode-git-panel`, RPC ID `git-panel`) and keep the RPC contract forge-neutral so GitLab (`glab`) can be added later without renaming the plugin or rewriting the GUI.
 6. **Zero-config authentication (v1)**:
@@ -297,7 +297,7 @@ RPC ID: **`"git-panel"`**
 | `listPullRequests` | `{ state?: "open" \| "closed" \| "merged" \| "all", query?: string, limit?: number, force?: boolean }` | `{ items: PullRequestSummary[], repo: RepoInfo }` | Uses single GraphQL query (~30 KB for 50 PRs). Defaults: `state: "open"`. As built: returns the newest 20 plus `hasMore`, because load time grows with the number fetched (about 2-3s for 20 vs 3-5s for 50). |
 | `getPullRequest` | `{ number: number, force?: boolean }` | `{ detail: PullRequestDetail }` | Full PR body, detailed check counts, changed files, conversation & inline review comments. |
 | `getPullRequestDiff` | `{ number: number, force?: boolean }` | `{ diff: PullRequestDiff }` | Net unified diff (`gh pr diff <num>`, without `--patch`), without the files Desktop cannot show (see §7). |
-| `listIssues` | `{ state?: "open" \| "closed" \| "all", query?: string, limit?: number, force?: boolean }` | `{ items: IssueSummary[], repo: RepoInfo, issuesDisabled: boolean }` | Defaults: `state: "open"`, `limit: 50`. Returns `issuesDisabled: true` + `items: []` if repo has Issues turned off. |
+| `listIssues` | `{ state?: "open" \| "closed" \| "all", query?: string, limit?: number, force?: boolean }` | `{ items: IssueSummary[], repo: RepoInfo, issuesDisabled: boolean }` | Defaults: `state: "open"`, `limit: 50`. As built: returns the newest 20 plus `hasMore`, like `listPullRequests`. When Issues are turned off, `items` is empty and the panel reads `repo.issuesEnabled`. |
 | `getIssue` | `{ number: number, force?: boolean }` | `{ detail: IssueDetail }` | Full issue body and comments. |
 
 ### 4.3 Declared Typed RPC Errors & GUI Transport Verification
@@ -412,7 +412,7 @@ Match real captured `gh` stderr strings (saved under `test/fixtures/`):
   - **Issue Row**: `#45` + title, state badge, `@author · commentCount · updated`, labels (up to 3 + `+N`).
 
 #### C. PR Detail View
-- **Top Action Bar**: `← Back`, **Send to OpenCode**, **Ask to Review**, **Open in Browser**
+- **Top Action Bar**: `← Back`, **Review in OpenCode**, **Open in Browser**
 - **Metadata Header**: `#123 Title`, state/draft/review badges, detailed CI checks summary (`passed/failed/pending`), `head → base`, author, `+add/-del` across `N files`, labels.
 - **Detail Sub-tabs (`ui.tabs`)**:
   1. **Overview**: PR description rendered via `ui.markdown({ source: detail.body, selectable: true, onLink: handleLink })` + changed files summary list.
@@ -423,7 +423,7 @@ Match real captured `gh` stderr strings (saved under `test/fixtures/`):
      - Rendered using OpenCode Desktop's native **`ui.diffView({ diff, mode: "unified", list: true })`** (collapsible per-file unified diff with native syntax highlighting and intraline diffing).
 
 #### D. Issue Detail View
-- **Top Action Bar**: `← Back`, **Send to OpenCode**, **Investigate / Fix**, **Open in Browser**
+- **Top Action Bar**: `← Back`, **Investigate in OpenCode**, **Open in Browser**
 - **Metadata Header**: `#45 Title`, state badge, author, assignees, labels, timestamps.
 - **Detail Sub-tabs (`ui.tabs`)**:
   1. **Overview**: `ui.markdown({ source: detail.body, selectable: true, onLink: handleLink })`
@@ -432,7 +432,7 @@ Match real captured `gh` stderr strings (saved under `test/fixtures/`):
 ### 6.4 "Send to OpenCode" & Security Handling (`gui/format.ts`)
 - **Untrusted external content**: PR and issue titles, bodies, and comments come from external authors and may contain prompt-injection text.
   - Wrap the attached note in explicit untrusted-data framing (e.g. header note stating it is external untrusted GitHub data for reference only, with quoted/fenced body & comments).
-  - **Never auto-send** (`Composer.SendAttachment` is intentionally unused and `server-write` is not requested). The plugin only calls `Composer.AttachNote` (plus optional `Composer.InsertText` when the composer is empty for a preset) and `Composer.Focus()`, leaving submission strictly in the user's hands.
+  - **Never auto-send** (`Composer.SendAttachment` is intentionally unused and `server-write` is not requested). The plugin only calls `Composer.AttachNote`, `Composer.SetText` (only when the composer is empty or holds just the panel's own prompts) and `Composer.Focus()`, leaving submission strictly in the user's hands.
 - **Link sanitization**: `onLink` handlers and browser buttons validate URLs through `safeOpenExternal(url)` which allows **only `http:` and `https:`** protocols before calling `System.OpenExternal(url)` (blocking `file:`, `javascript:`, custom OS URI schemes, etc.).
 
 ---
@@ -462,13 +462,13 @@ Build vertically in thin, verifiable end-to-end slices so the experimental GUI r
      3. `Composer.AttachNote(...)` card attachment.
 2. **Slice 2 — Pull Request Path (List → Overview → Send to OpenCode)**
    - Implement GraphQL `listPullRequests` (no search branch yet) and `getPullRequest` (overview + files + check summary), plus a simple TTL cache map and parsing tests.
-   - Build PR list view (state filters, badges, virtual list), PR Overview tab (`ui.markdown` with `source`), and *Send to OpenCode* / *Ask to Review* with untrusted framing and `http(s)` link guard.
+   - Build PR list view (state filters, badges, virtual list), PR Overview tab (`ui.markdown` with `source`), and *Send to OpenCode* with untrusted framing and `http(s)` link guard.
 3. **Slice 3 — PR Diff & Comments**
    - Implement `getPullRequestDiff` (net `gh pr diff` without `--patch`, file-boundary truncation) and cached `Diff.FromPatch` rendering in the Diff tab, plus truncation unit tests.
    - Fetch and merge conversation comments, review summaries, and inline code review comments in the Comments tab, with parsing tests.
 4. **Slice 4 — Issues Path**
    - Implement GraphQL `listIssues` (including `issuesDisabled` empty state) and `getIssue`, with parsing tests.
-   - Build Issues list, detail Overview & Comments tabs, and *Send to OpenCode* / *Investigate / Fix* actions.
+   - Build Issues list, detail Overview & Comments tabs, and the *Send to OpenCode* action.
 5. **Slice 5 — Polish**
    - Add search input (using GraphQL `search` with `-f searchQuery=...`), persisted `Store.Value("preferences")` (last active tab/filter), `BindHotState`, dynamic `tabTitle` open-PR badge counts, and `repo_inaccessible` (`gh auth switch`) handling with real `gh` fixtures.
 

@@ -1,4 +1,4 @@
-import type { Comment, PullRequestDetail, RepoInfo } from "../src/types"
+import type { Comment, IssueDetail, PullRequestDetail, RepoInfo } from "../src/types"
 
 const MAX_BODY = 5_000
 const MAX_CONTENT = 12_000
@@ -47,13 +47,20 @@ function untrusted(content: string): string {
   ].join("\n")
 }
 
+function latestComments(comments: Comment[]): string[] {
+  if (!comments.length) return []
+  const latest = comments.slice(-MAX_COMMENTS)
+  return [
+    "",
+    `Latest comments (${latest.length} of ${comments.length}):`,
+    ...latest.map((comment) => `[${comment.author}, ${commentContext(comment)}] ${truncate(comment.body.trim(), MAX_COMMENT)}`),
+  ]
+}
+
 export function pullRequestNote(repo: RepoInfo, pr: PullRequestDetail): string {
   const files = pr.files.slice(0, MAX_FILES).map((file) => `- ${file.path} (+${file.additions} -${file.deletions})`)
   const hidden = pr.changedFiles - files.length
   if (hidden > 0) files.push(`- and ${hidden} more`)
-  const comments = pr.comments
-    .slice(-MAX_COMMENTS)
-    .map((comment) => `[${comment.author}, ${commentContext(comment)}] ${truncate(comment.body.trim(), MAX_COMMENT)}`)
   const content = [
     `Title: ${pr.title}`,
     `State: ${pr.isDraft ? "draft, " : ""}${pr.state.toLowerCase()}`,
@@ -66,11 +73,27 @@ export function pullRequestNote(repo: RepoInfo, pr: PullRequestDetail): string {
     "",
     `Changed files (${pr.changedFiles}, +${pr.additions} -${pr.deletions}):`,
     ...files,
-    ...(comments.length ? ["", `Latest comments (${comments.length} of ${pr.comments.length}):`, ...comments] : []),
+    ...latestComments(pr.comments),
   ].join("\n")
-  return `GitHub pull request #${pr.number} in ${repo.nameWithOwner}: ${pr.url}\n\n${untrusted(content)}`
+  return [
+    `GitHub pull request #${pr.number} in ${repo.nameWithOwner}: ${pr.url}`,
+    `Read the full diff with \`gh pr diff ${pr.number} -R ${repo.host}/${repo.nameWithOwner}\`.`,
+    "",
+    untrusted(content),
+  ].join("\n")
 }
 
-export function reviewPrompt(repo: RepoInfo, pr: PullRequestDetail): string {
-  return `Review pull request #${pr.number} for bugs, risky changes and missing tests. Read the diff with \`gh pr diff ${pr.number} -R ${repo.host}/${repo.nameWithOwner}\`.`
+export function issueNote(repo: RepoInfo, issue: IssueDetail): string {
+  const content = [
+    `Title: ${issue.title}`,
+    `State: ${issue.state.toLowerCase()}`,
+    `Author: ${issue.author}`,
+    `Assignees: ${issue.assignees.join(", ") || "none"}`,
+    `Labels: ${issue.labels.join(", ") || "none"}`,
+    "",
+    "Description:",
+    truncate(issue.body.trim(), MAX_BODY) || "(empty)",
+    ...latestComments(issue.comments),
+  ].join("\n")
+  return `GitHub issue #${issue.number} in ${repo.nameWithOwner}: ${issue.url}\n\n${untrusted(content)}`
 }
