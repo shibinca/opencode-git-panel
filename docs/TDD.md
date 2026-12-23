@@ -24,7 +24,7 @@
    - Inspect an Issue's metadata (author, assignees, labels, state), Markdown description, and comments.
 4. **"Send to OpenCode" workflow**:
    - Attach a PR or Issue (metadata, body, URL, changed file list, and recent comments) directly to the active OpenCode session's composer as a structured note card (`Composer.AttachNote`) marked clearly as **untrusted quoted external content**, and focus the composer without ever auto-sending.
-   - Provide quick composer presets (*Attach Context*, *Ask to Review*, *Investigate / Fix*).
+   - Provide quick composer presets (*Send to OpenCode* for both, and *Ask to Review* for PRs).
 5. **Forge-agnostic naming & clean boundary**:
    - Use neutral naming (`opencode-git-panel`, RPC ID `git-panel`) and keep the RPC contract forge-neutral so GitLab (`glab`) can be added later without renaming the plugin or rewriting the GUI.
 6. **Zero-config authentication (v1)**:
@@ -423,7 +423,7 @@ Match real captured `gh` stderr strings (saved under `test/fixtures/`):
      - Rendered using OpenCode Desktop's native **`ui.diffView({ diff, mode: "unified", list: true })`** (collapsible per-file unified diff with native syntax highlighting and intraline diffing).
 
 #### D. Issue Detail View
-- **Top Action Bar**: `← Back`, **Send to OpenCode**, **Investigate / Fix**, **Open in Browser**
+- **Top Action Bar**: `← Back`, **Send to OpenCode**, **Open in Browser**
 - **Metadata Header**: `#45 Title`, state badge, author, assignees, labels, timestamps.
 - **Detail Sub-tabs (`ui.tabs`)**:
   1. **Overview**: `ui.markdown({ source: detail.body, selectable: true, onLink: handleLink })`
@@ -468,7 +468,7 @@ Build vertically in thin, verifiable end-to-end slices so the experimental GUI r
    - Fetch and merge conversation comments, review summaries, and inline code review comments in the Comments tab, with parsing tests.
 4. **Slice 4 — Issues Path**
    - Implement GraphQL `listIssues` (including `issuesDisabled` empty state) and `getIssue`, with parsing tests.
-   - Build Issues list, detail Overview & Comments tabs, and *Send to OpenCode* / *Investigate / Fix* actions.
+   - Build Issues list, detail Overview & Comments tabs, and the *Send to OpenCode* action.
 5. **Slice 5 — Polish**
    - Add search input (using GraphQL `search` with `-f searchQuery=...`), persisted `Store.Value("preferences")` (last active tab/filter), `BindHotState`, dynamic `tabTitle` open-PR badge counts, and `repo_inaccessible` (`gh auth switch`) handling with real `gh` fixtures.
 

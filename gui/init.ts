@@ -10,7 +10,7 @@ import type {
   PullRequestList,
   RepoInfo,
 } from "../src/types"
-import { investigatePrompt, issueNote, isWebUrl, pullRequestNote, reviewPrompt } from "./format"
+import { issueNote, isWebUrl, pullRequestNote, reviewPrompt } from "./format"
 import type { DetailTab, IssueTab, Section } from "./views"
 import {
   ISSUE_FILTERS,
@@ -214,8 +214,8 @@ export default plugin.defineWindow((ctx) => {
     attach({ title: `PR #${pr.number}: ${pr.title}`, text: pullRequestNote(repo, pr), href: pr.url }, prompt)
   }
 
-  function attachIssue(repo: RepoInfo, issue: IssueDetail, prompt?: string) {
-    attach({ title: `Issue #${issue.number}: ${issue.title}`, text: issueNote(repo, issue), href: issue.url }, prompt)
+  function attachIssue(repo: RepoInfo, issue: IssueDetail) {
+    attach({ title: `Issue #${issue.number}: ${issue.title}`, text: issueNote(repo, issue), href: issue.url })
   }
 
   function backButton(view: View, onBack: () => void): UiNode {
@@ -287,7 +287,6 @@ export default plugin.defineWindow((ctx) => {
                 changed.Fire()
               },
               onAttach: () => attachIssue(repo, detail.value),
-              onAsk: () => attachIssue(repo, detail.value, investigatePrompt(detail.value)),
               onOpen: openUrl,
             }),
             selected.tab === "overview"
@@ -355,7 +354,7 @@ export default plugin.defineWindow((ctx) => {
                 changed.Fire()
               },
               onAttach: () => attachPullRequest(repo, detail.value),
-              onAsk: () => attachPullRequest(repo, detail.value, reviewPrompt(repo, detail.value)),
+              onReview: () => attachPullRequest(repo, detail.value, reviewPrompt(repo, detail.value)),
               onOpen: openUrl,
             }),
             ...tabView(view, selected, detail.value, version),

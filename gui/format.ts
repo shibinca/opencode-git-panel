@@ -93,10 +93,6 @@ export function issueNote(repo: RepoInfo, issue: IssueDetail): string {
   return `GitHub issue #${issue.number} in ${repo.nameWithOwner}: ${issue.url}\n\n${untrusted(content)}`
 }
 
-export function investigatePrompt(issue: IssueDetail): string {
-  return `Investigate issue #${issue.number}. Find the likely cause in this codebase and suggest a fix.`
-}
-
 export function reviewPrompt(repo: RepoInfo, pr: PullRequestDetail): string {
   return `Review pull request #${pr.number} for bugs, risky changes and missing tests. Read the diff with \`gh pr diff ${pr.number} -R ${repo.host}/${repo.nameWithOwner}\`.`
 }

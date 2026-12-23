@@ -216,8 +216,6 @@ type HeaderProps<T> = {
   tab: T
   onTab: (tab: T) => void
   onAttach: () => void
-  /** Attaches the item and adds a prompt. */
-  onAsk: () => void
   onOpen: (url: string) => void
 }
 
@@ -225,7 +223,7 @@ type HeaderProps<T> = {
 function detailHeader<T extends DetailTab>(
   view: View,
   item: { number: number; title: string; url: string; labels: string[] },
-  content: { badges: (UiNode | null)[]; info: string; askLabel: string; tabs: UiTabItem[] },
+  content: { badges: (UiNode | null)[]; info: string; action?: UiNode; tabs: UiTabItem[] },
   props: HeaderProps<T>,
 ): UiNode {
   return ui.col({ w: "full", px: 16, pb: 8, gap: 10 }, [
@@ -237,8 +235,14 @@ function detailHeader<T extends DetailTab>(
     ui.text(content.info, { w: "full", size: 12, color: "text-weak", wrap: true }),
     ui.row({ w: "full", gap: 8, wrap: true }, [
       ui.button({ text: "Send to OpenCode", variant: "primary", size: "small", onPress: view.Handler(props.onAttach) }),
-      ui.button({ text: content.askLabel, size: "small", onPress: view.Handler(props.onAsk) }),
-      ui.button({ text: "Open in Browser", size: "small", variant: "ghost", onPress: view.Handler(() => props.onOpen(item.url)) }),
+      content.action ?? null,
+      ui.button({
+        text: "Open in Browser",
+        icon: "square-arrow-top-right",
+        size: "small",
+        variant: "ghost",
+        onPress: view.Handler(() => props.onOpen(item.url)),
+      }),
     ]),
     ui.tabs({
       value: props.tab,
@@ -249,7 +253,11 @@ function detailHeader<T extends DetailTab>(
   ])
 }
 
-export function pullRequestHeader(view: View, pr: PullRequestDetail, props: HeaderProps<DetailTab>): UiNode {
+export function pullRequestHeader(
+  view: View,
+  pr: PullRequestDetail,
+  props: HeaderProps<DetailTab> & { onReview: () => void },
+): UiNode {
   return detailHeader(
     view,
     pr,
@@ -260,7 +268,7 @@ export function pullRequestHeader(view: View, pr: PullRequestDetail, props: Head
         pr.mergeable === "CONFLICTING" ? ui.badge({ text: "Conflicts", variant: "danger" }) : null,
       ],
       info: `@${pr.author} · ${pr.headRefName} → ${pr.baseRefName} · updated ${relativeTime(pr.updatedAt, Date.now())}`,
-      askLabel: "Ask to Review",
+      action: ui.button({ text: "Ask to Review", size: "small", onPress: view.Handler(props.onReview) }),
       tabs: [
         { id: "overview", label: "Overview" },
         { id: "comments", label: "Comments", badge: String(pr.comments.length) },
@@ -279,7 +287,6 @@ export function issueHeader(view: View, issue: IssueDetail, props: HeaderProps<I
     {
       badges: [stateBadge(issue)],
       info: `@${issue.author} · assigned to ${assignees} · updated ${relativeTime(issue.updatedAt, Date.now())}`,
-      askLabel: "Investigate / Fix",
       tabs: [
         { id: "overview", label: "Overview" },
         { id: "comments", label: "Comments", badge: String(issue.comments.length) },
