@@ -18,12 +18,11 @@ test("run passes stdin through unchanged", async () => {
 
 describe("parseRepoView", () => {
   test("normalizes gh output", () => {
-    expect(parseRepoView(REPO_VIEW, "feature")).toEqual({
+    expect(parseRepoView(REPO_VIEW)).toEqual({
       host: "github.com",
       nameWithOwner: "acme/widgets",
       url: "https://github.com/acme/widgets",
       defaultBranch: "main",
-      currentBranch: "feature",
       isPrivate: true,
       issuesEnabled: true,
       mergeMethods: ["squash", "merge"],
@@ -31,11 +30,11 @@ describe("parseRepoView", () => {
   })
 
   test("offers no merge methods without write access", () => {
-    expect(parseRepoView(REPO_VIEW.replace("WRITE", "READ"), "").mergeMethods).toEqual([])
+    expect(parseRepoView(REPO_VIEW.replace("WRITE", "READ")).mergeMethods).toEqual([])
   })
 
   test("omits the branch on a detached HEAD", () => {
-    expect(parseRepoView(REPO_VIEW, "")).not.toHaveProperty("currentBranch")
+    expect(parseRepoView(REPO_VIEW)).not.toHaveProperty("currentBranch")
   })
 })
 

@@ -57,6 +57,8 @@ type DirectoryState = {
   filter: PullRequestFilter
   search: string
   list: Load<PullRequestList>
+  /** The latest load of the list. An older one drops its result. */
+  listLoad?: { time: number }
   /** The open pull request. Without one, the panel shows the list. */
   selected?: Selected
   /** The merge method the user picked. Without one, their GitHub default is used. */
@@ -65,6 +67,7 @@ type DirectoryState = {
   issueSearch: string
   /** Loaded when the Issues section is first opened. */
   issues?: Load<IssueList>
+  issuesLoad?: { time: number }
   /** The open issue. Only set in the Issues section. */
   selectedIssue?: SelectedIssue
 }
@@ -77,6 +80,9 @@ type RpcBody<T> = { output?: T; type?: string; message?: string }
 
 /** How a reload ended. "failed" was already reported, and "skipped" means the item is no longer open or a newer reload took over. */
 type Reload = "ready" | "failed" | "skipped"
+
+/** Coming back to a list older than this reloads it. */
+const STALE_MS = 30_000
 
 // The server allows 25 seconds per command and runs up to three in a row.
 const RPC_TIMEOUT_SECONDS = 90
@@ -120,13 +126,14 @@ export default plugin.defineWindow((ctx) => {
     }
   }
 
-  function loadList(directory: string, state: DirectoryState, force = false) {
-    const loading: Load<PullRequestList> = { tag: "loading" }
-    state.list = loading
+  /** A quiet load keeps the current list on screen until the new one arrives, and also if it fails. */
+  function loadList(directory: string, state: DirectoryState, { force = false, quiet = false } = {}) {
+    const load = { time: Date.now() }
+    state.listLoad = load
+    if (!quiet) state.list = { tag: "loading" }
     task.spawn(async () => {
       const list = await call<PullRequestList>(directory, "listPullRequests", { state: state.filter, search: state.search, force })
-      // A newer load replaced this one, so drop its result.
-      if (state.list !== loading) return
+      if (state.listLoad !== load || (quiet && list.tag !== "ready")) return
       state.list = list
       if (list.tag === "ready") state.repo = list.value.repo
       changed.Fire()
@@ -191,12 +198,13 @@ export default plugin.defineWindow((ctx) => {
     task.spawn(() => fetchDetail(directory, state, selected))
   }
 
-  function loadIssues(directory: string, state: DirectoryState, force = false) {
-    const loading: Load<IssueList> = { tag: "loading" }
-    state.issues = loading
+  function loadIssues(directory: string, state: DirectoryState, { force = false, quiet = false } = {}) {
+    const load = { time: Date.now() }
+    state.issuesLoad = load
+    if (!quiet) state.issues = { tag: "loading" }
     task.spawn(async () => {
       const issues = await call<IssueList>(directory, "listIssues", { state: state.issueFilter, search: state.issueSearch, force })
-      if (state.issues !== loading) return
+      if (state.issuesLoad !== load || (quiet && issues.tag !== "ready")) return
       state.issues = issues
       if (issues.tag === "ready") state.repo = issues.value.repo
       changed.Fire()
@@ -211,6 +219,18 @@ export default plugin.defineWindow((ctx) => {
     const selected: SelectedIssue = { number, detail: { tag: "loading" } }
     state.selectedIssue = selected
     task.spawn(() => fetchIssue(directory, state, selected))
+  }
+
+  /** Brings the list up to date when the user comes back to it. */
+  function revisitList(directory: string, state: DirectoryState) {
+    const isIssues = state.section === "issues"
+    const list = isIssues ? state.issues : state.list
+    const load = isIssues ? state.issuesLoad : state.listLoad
+    if (list?.tag === "loading") return
+    const quiet = list?.tag === "ready"
+    if (quiet && load && Date.now() - load.time < STALE_MS) return
+    if (isIssues) loadIssues(directory, state, { quiet })
+    else loadList(directory, state, { quiet })
   }
 
   function setSearch(directory: string, state: DirectoryState, section: Section, text: string) {
@@ -345,6 +365,9 @@ export default plugin.defineWindow((ctx) => {
     changed.Fire()
     const result = await call<object>(directory, change.method, change.input)
     if (result.tag === "ready") {
+      // The lists show comment counts and states, so reload them on the next visit.
+      if (state.listLoad) state.listLoad.time = 0
+      if (state.issuesLoad) state.issuesLoad.time = 0
       change.onDone(await reload(directory, state, change.number))
     } else if (result.tag === "error") {
       // Some messages already say when to refresh.
@@ -522,7 +545,7 @@ export default plugin.defineWindow((ctx) => {
   function sections(view: View, directory: string, state: DirectoryState): UiNode {
     return sectionTabs(view, state.section, (section) => {
       state.section = section
-      if (section === "issues" && !state.issues) loadIssues(directory, state)
+      revisitList(directory, state)
       changed.Fire()
     })
   }
@@ -569,6 +592,7 @@ export default plugin.defineWindow((ctx) => {
     return [
       backButton(view, () => {
         state.selectedIssue = undefined
+        revisitList(directory, state)
       }),
       detail.tag === "loading" ? message("Loading issue…") : null,
       detail.tag === "error" ? message(detail.message) : null,
@@ -638,7 +662,10 @@ export default plugin.defineWindow((ctx) => {
     const { detail } = selected
     const method = repo && mergeMethod(state, repo)
     return [
-      backButton(view, () => closeDetail(state)),
+      backButton(view, () => {
+        closeDetail(state)
+        revisitList(directory, state)
+      }),
       detail.tag === "loading" ? message("Loading pull request…") : null,
       detail.tag === "error" ? message(detail.message) : null,
       ...(detail.tag === "ready" && repo
@@ -683,8 +710,8 @@ export default plugin.defineWindow((ctx) => {
     const { selectedIssue, selected } = state
     if (selectedIssue) loadIssue(directory, state, selectedIssue.number)
     else if (selected) loadDetail(directory, state, selected.number, selected.tab)
-    else if (state.section === "issues") loadIssues(directory, state, true)
-    else loadList(directory, state, true)
+    else if (state.section === "issues") loadIssues(directory, state, { force: true })
+    else loadList(directory, state, { force: true })
     changed.Fire()
   }
 

@@ -16,7 +16,8 @@ import type {
 } from "../types.js"
 import { run } from "./exec.js"
 
-const REPO_TTL_MS = 60_000
+// The lookup takes longer than loading a list, and its result rarely changes. Refresh skips the cache.
+const REPO_TTL_MS = 10 * 60_000
 const repoCache = new Map<string, { repo: RepoInfo; expires: number }>()
 
 const PULL_REQUEST_NODE = `
@@ -85,14 +86,13 @@ function mergeMethods(repo: any): MergeMethod[] {
   return methods.sort((a, b) => Number(isDefault(b)) - Number(isDefault(a)))
 }
 
-export function parseRepoView(json: string, currentBranch: string): RepoInfo {
+export function parseRepoView(json: string): RepoInfo {
   const data = JSON.parse(json)
   return {
     host: new URL(data.url).host,
     nameWithOwner: data.nameWithOwner,
     url: data.url,
     defaultBranch: data.defaultBranchRef?.name ?? "",
-    ...(currentBranch ? { currentBranch } : {}),
     isPrivate: data.isPrivate,
     issuesEnabled: data.hasIssuesEnabled,
     mergeMethods: mergeMethods(data),
@@ -267,14 +267,15 @@ export function parseIssue(json: string): IssueDetail {
 export async function getRepoInfo(cwd: string, force = false): Promise<RepoInfo> {
   const cached = repoCache.get(cwd)
   if (cached && !force && cached.expires > Date.now()) return cached.repo
-  await run("git", ["rev-parse", "--show-toplevel"], cwd)
-  const [json, branch] = await Promise.all([
-    run("gh", ["repo", "view", "--json", REPO_FIELDS], cwd),
-    run("git", ["branch", "--show-current"], cwd),
-  ])
-  const repo = parseRepoView(json, branch.trim())
+  const repo = parseRepoView(await run("gh", ["repo", "view", "--json", REPO_FIELDS], cwd))
   repoCache.set(cwd, { repo, expires: Date.now() + REPO_TTL_MS })
   return repo
+}
+
+/** Adds the current branch while a list loads, so it is never out of date and costs no extra time. */
+async function withBranch(cwd: string, repo: RepoInfo, list: Promise<string>): Promise<{ repo: RepoInfo; json: string }> {
+  const [json, branch] = await Promise.all([list, run("git", ["branch", "--show-current"], cwd)])
+  return { repo: branch.trim() ? { ...repo, currentBranch: branch.trim() } : repo, json }
 }
 
 /** Runs one of the list queries. "all" leaves out the state filter. */
@@ -311,17 +312,19 @@ export async function listPullRequests(
   text = "",
   force?: boolean,
 ): Promise<PullRequestList> {
-  const repo = await getRepoInfo(cwd, force)
-  if (text.trim()) return { repo, ...parsePullRequestList(await search(cwd, repo, "pr", state, text)) }
-  return { repo, ...parsePullRequestList(await queryList(cwd, repo, PULL_REQUESTS_QUERY, state)) }
+  const found = await getRepoInfo(cwd, force)
+  const query = text.trim() ? search(cwd, found, "pr", state, text) : queryList(cwd, found, PULL_REQUESTS_QUERY, state)
+  const { repo, json } = await withBranch(cwd, found, query)
+  return { repo, ...parsePullRequestList(json) }
 }
 
 export async function listIssues(cwd: string, state: IssueFilter, text = "", force?: boolean): Promise<IssueList> {
-  const repo = await getRepoInfo(cwd, force)
+  const found = await getRepoInfo(cwd, force)
   // GitHub keeps old issues when Issues are turned off, so don't list them.
-  if (!repo.issuesEnabled) return { repo, items: [], hasMore: false }
-  if (text.trim()) return { repo, ...parseIssueList(await search(cwd, repo, "issue", state, text)) }
-  return { repo, ...parseIssueList(await queryList(cwd, repo, ISSUES_QUERY, state)) }
+  if (!found.issuesEnabled) return { repo: found, items: [], hasMore: false }
+  const query = text.trim() ? search(cwd, found, "issue", state, text) : queryList(cwd, found, ISSUES_QUERY, state)
+  const { repo, json } = await withBranch(cwd, found, query)
+  return { repo, ...parseIssueList(json) }
 }
 
 export async function getIssue(cwd: string, number: number): Promise<IssueDetail> {

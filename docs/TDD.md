@@ -335,7 +335,7 @@ The forge-neutral RPC contract (`src/rpc.ts`) already decouples the GUI from Git
 
 ### 5.2 Repository & Fork Resolution (`src/providers/detect.ts`)
 To prevent mismatches on forks where `origin` is the user's fork and `upstream` is the base repo:
-1. Verify git repo via `git rev-parse --show-toplevel`. If non-zero → throw `not_a_git_repo`. Read the current branch separately with `git branch --show-current` (best effort; also works before the first commit, and is empty on a detached HEAD).
+1. `gh repo view` reports a folder outside any Git repo, which becomes `not_a_git_repo`. Read the current branch while a list loads, with `git branch --show-current` (best effort; also works before the first commit, and is empty on a detached HEAD).
 2. Inspect local remotes (`git remote -v`) only to detect non-GitHub forges (e.g. `gitlab.com`) or missing remotes cleanly.
 3. Let **`gh repo view --json nameWithOwner,url,defaultBranchRef,isPrivate,hasIssuesEnabled`** resolve the canonical repository in `cwd`:
    - `gh` natively honors `gh repo set-default` and defaults to `upstream` on forks.
@@ -376,7 +376,7 @@ Match real captured `gh` stderr strings (saved under `test/fixtures/`):
 
 ### 5.5 Caching & Timeouts
 
-> **As built in Slice 2:** only the repo lookup is cached (60s, in `src/providers/github.ts`), because every call needs it. The GUI keeps loaded lists in memory, so there is no `src/cache.ts`. Add the caching below only if it proves necessary.
+> **As built in Slice 2:** only the repo lookup is cached (10 minutes, in `src/providers/github.ts`), because every call needs it and it takes longer than loading a list. **Refresh** skips the cache. Coming back to a list older than 30 seconds, or after changing something on GitHub, reloads it while the old one stays on screen. The GUI keeps loaded lists in memory, so there is no `src/cache.ts`. Add the caching below only if it proves necessary.
 
 - Omitted in Slice 1 (Spike). Added once PR listing is wired up as a simple in-memory TTL `Map` keyed by `(directory, method, paramsHash)`:
   - `getRepoInfo`: 60s TTL
