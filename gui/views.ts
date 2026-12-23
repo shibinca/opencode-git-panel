@@ -5,12 +5,13 @@ import type {
   IssueDetail,
   IssueFilter,
   IssueSummary,
+  MergeMethod,
   PullRequestDetail,
   PullRequestFilter,
   PullRequestSummary,
   RepoInfo,
 } from "../src/types"
-import { commentContext, relativeTime } from "./format"
+import { commentContext, mergeBlocker, relativeTime } from "./format"
 
 export type Section = "pull-requests" | "issues"
 export type DetailTab = "conversation" | "diff"
@@ -31,6 +32,15 @@ export const ISSUE_FILTERS: Filter<IssueFilter>[] = [
   { id: "closed", label: "Closed" },
   { id: "all", label: "All" },
 ]
+
+export const MERGE_LABELS: Record<MergeMethod, string> = {
+  merge: "Merge PR",
+  squash: "Squash & Merge",
+  rebase: "Rebase & Merge",
+}
+
+/** The key of the arrow that opens the merge method menu. */
+export const MERGE_MENU = "merge-menu"
 
 export function message(text: string): UiNode {
   return ui.text(text, { w: "full", px: 16, py: 12, color: "text-weak", wrap: true, selectable: true })
@@ -222,7 +232,7 @@ type HeaderProps = {
 function detailHeader(
   view: View,
   item: { number: number; title: string; url: string; labels: string[] },
-  content: { badges: (UiNode | null)[]; info: string; sendLabel: string; tabs?: UiNode },
+  content: { badges: (UiNode | null)[]; info: string; mergeButton?: UiNode | null; note?: string; sendLabel: string; tabs?: UiNode },
   props: HeaderProps,
 ): UiNode {
   return ui.col({ w: "full", px: 16, pb: 8, gap: 10 }, [
@@ -232,8 +242,9 @@ function detailHeader(
       ...item.labels.map((label) => ui.badge({ text: label, variant: "subtle" })),
     ]),
     ui.text(content.info, { w: "full", size: 12, color: "text-weak", wrap: true }),
-    ui.row({ w: "full", gap: 8, wrap: true }, [
-      ui.button({ text: content.sendLabel, variant: "primary", size: "small", onPress: view.Handler(props.onAttach) }),
+    ui.row({ w: "full", gap: 8, wrap: true, align: "center" }, [
+      ui.button({ text: content.sendLabel, variant: "outline", size: "small", onPress: view.Handler(props.onAttach) }),
+      content.mergeButton ?? null,
       ui.button({
         text: "Open in Browser",
         icon: "square-arrow-top-right",
@@ -242,15 +253,62 @@ function detailHeader(
         onPress: view.Handler(() => props.onOpen(item.url)),
       }),
     ]),
+    content.note ? ui.text(content.note, { w: "full", size: 12, color: "text-weak", wrap: true }) : null,
     content.tabs ?? null,
+  ])
+}
+
+type MergeProps = {
+  method: MergeMethod
+  /** Whether there are other methods to choose from. */
+  hasMenu: boolean
+  merging: boolean
+  onMerge: () => void
+  onMenu: () => void
+}
+
+/** A button in the theme's soft green, the height of a small `ui.button`, with an arrow for the merge method. */
+function mergeButton(view: View, pr: PullRequestDetail, props: MergeProps): UiNode {
+  const { method, merging } = props
+  if (merging || mergeBlocker(pr))
+    return ui.button({ text: MERGE_LABELS[method], icon: "branch", size: "small", disabled: !merging, loading: merging })
+  const button = { align: "center", justify: "center", hover: "surface-hover", role: "button", focusable: true } as const
+  return ui.row({ h: 24, shrink: false, align: "stretch", radius: 6, clip: 6, fill: "status-success-bg", border: "status-success" }, [
+    ui.row({ ...button, px: 10, gap: 6, label: MERGE_LABELS[method], onPress: view.Handler(props.onMerge) }, [
+      ui.icon("branch", { size: 14, color: "status-success" }),
+      ui.text(MERGE_LABELS[method], { weight: "medium", color: "status-success" }),
+    ]),
+    props.hasMenu ? ui.box({ w: 1, fill: "status-success", opacity: 0.4 }) : null,
+    props.hasMenu
+      ? ui.row(
+          {
+            ...button,
+            key: MERGE_MENU,
+            w: 24,
+            shrink: false,
+            label: "Choose merge method",
+            help: "Choose merge method",
+            menuTrigger: true,
+            onPress: view.Handler(props.onMenu),
+          },
+          [ui.icon("chevron-down", { size: 14, color: "status-success" })],
+        )
+      : null,
   ])
 }
 
 export function pullRequestHeader(
   view: View,
   pr: PullRequestDetail,
-  props: HeaderProps & { tab: DetailTab; onTab: (tab: DetailTab) => void },
+  props: HeaderProps & {
+    /** Missing when the user can't merge in this repository. */
+    merge?: MergeProps
+    tab: DetailTab
+    onTab: (tab: DetailTab) => void
+  },
 ): UiNode {
+  const merge = pr.state === "OPEN" ? props.merge : undefined
+  const blocker = merge && mergeBlocker(pr)
   return detailHeader(
     view,
     pr,
@@ -261,6 +319,8 @@ export function pullRequestHeader(
         pr.mergeable === "CONFLICTING" ? ui.badge({ text: "Conflicts", variant: "danger" }) : null,
       ],
       info: `@${pr.author} · ${pr.headRefName} → ${pr.baseRefName} · updated ${relativeTime(pr.updatedAt, Date.now())}`,
+      mergeButton: merge ? mergeButton(view, pr, merge) : null,
+      note: blocker && `Can't merge: ${blocker}`,
       sendLabel: "Review in OpenCode",
       tabs: ui.tabs({
         value: props.tab,
@@ -500,6 +560,7 @@ export function conversation(
 export function diffTab(diff: DiffDocument, omittedFiles: number): (UiNode | null)[] {
   return [
     omittedFiles > 0 ? message(`${omittedFiles} files are too large or too many to show here. Open the pull request in the browser to see them.`) : null,
-    ui.diffView({ key: "diff", diff, mode: "unified", list: true, w: "full", grow: 1, minH: 0 }),
+    ui.text("Click a file name to collapse or expand it.", { w: "full", px: 16, py: 4, size: 12, color: "text-weaker" }),
+    ui.diffView({ key: "diff", diff, mode: "unified", w: "full", grow: 1, minH: 0 }),
   ]
 }

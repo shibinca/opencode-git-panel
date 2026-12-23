@@ -1,3 +1,5 @@
+export type MergeMethod = "merge" | "squash" | "rebase"
+
 export interface RepoInfo {
   host: string
   nameWithOwner: string
@@ -7,6 +9,8 @@ export interface RepoInfo {
   currentBranch?: string
   isPrivate: boolean
   issuesEnabled: boolean
+  /** The allowed merge methods, the user's default first. Empty when the user can't merge. */
+  mergeMethods: MergeMethod[]
 }
 
 export type PullRequestFilter = "open" | "closed" | "merged" | "all"
@@ -71,6 +75,10 @@ export interface PullRequestDetail extends PullRequestBase {
   body: string
   /** `MERGEABLE`, `CONFLICTING`, or `UNKNOWN`. */
   mergeable: string
+  /** GitHub's merge check, such as `CLEAN`, `UNSTABLE`, `BEHIND`, `BLOCKED` or `UNKNOWN`. */
+  mergeState: string
+  /** The latest commit. A merge only goes through if this is still the latest. */
+  headSha: string
   checks: CheckSummary
   /** `gh` may return fewer files than `changedFiles`. */
   files: ChangedFile[]

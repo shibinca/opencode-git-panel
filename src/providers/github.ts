@@ -6,6 +6,7 @@ import type {
   IssueFilter,
   IssueList,
   IssueSummary,
+  MergeMethod,
   PullRequestDetail,
   PullRequestDiff,
   PullRequestFilter,
@@ -51,12 +52,25 @@ query($owner: String!, $name: String!, $states: [IssueState!]) {
 const ISSUE_FIELDS = "number,title,state,url,author,createdAt,updatedAt,labels,body,assignees,comments"
 
 const PULL_REQUEST_FIELDS =
-  "number,title,state,isDraft,url,author,headRefName,baseRefName,labels,reviewDecision,additions,deletions,changedFiles,createdAt,updatedAt,body,mergeable,statusCheckRollup,files,comments,reviews"
+  "number,title,state,isDraft,url,author,headRefName,baseRefName,labels,reviewDecision,additions,deletions,changedFiles,createdAt,updatedAt,body,mergeable,mergeStateStatus,headRefOid,statusCheckRollup,files,comments,reviews"
+
+const REPO_FIELDS =
+  "nameWithOwner,url,defaultBranchRef,isPrivate,hasIssuesEnabled,viewerPermission,viewerDefaultMergeMethod,mergeCommitAllowed,squashMergeAllowed,rebaseMergeAllowed"
 
 // Desktop's `Diff.FromPatch` throws above 64 files, 10,000 lines in a file, or 2 MiB.
 const MAX_DIFF_FILES = 64
 const MAX_DIFF_FILE_LINES = 10_000
 const MAX_DIFF_BYTES = 1_500_000
+
+function mergeMethods(repo: any): MergeMethod[] {
+  if (!["ADMIN", "MAINTAIN", "WRITE"].includes(repo.viewerPermission)) return []
+  const methods: MergeMethod[] = []
+  if (repo.mergeCommitAllowed) methods.push("merge")
+  if (repo.squashMergeAllowed) methods.push("squash")
+  if (repo.rebaseMergeAllowed) methods.push("rebase")
+  const isDefault = (method: MergeMethod) => method.toUpperCase() === repo.viewerDefaultMergeMethod
+  return methods.sort((a, b) => Number(isDefault(b)) - Number(isDefault(a)))
+}
 
 export function parseRepoView(json: string, currentBranch: string): RepoInfo {
   const data = JSON.parse(json)
@@ -68,6 +82,7 @@ export function parseRepoView(json: string, currentBranch: string): RepoInfo {
     ...(currentBranch ? { currentBranch } : {}),
     isPrivate: data.isPrivate,
     issuesEnabled: data.hasIssuesEnabled,
+    mergeMethods: mergeMethods(data),
   }
 }
 
@@ -192,6 +207,8 @@ export function parsePullRequest(json: string, inlineJson: string): PullRequestD
     labels: data.labels.map((label: any) => label.name),
     body: data.body ?? "",
     mergeable: data.mergeable,
+    mergeState: data.mergeStateStatus,
+    headSha: data.headRefOid,
     checks: summarizeChecks(data.statusCheckRollup ?? []),
     files: data.files.map((file: any) => ({ path: file.path, additions: file.additions, deletions: file.deletions })),
     comments: parseComments(data.comments, data.reviews, JSON.parse(inlineJson)),
@@ -237,7 +254,7 @@ export async function getRepoInfo(cwd: string, force = false): Promise<RepoInfo>
   if (cached && !force && cached.expires > Date.now()) return cached.repo
   await run("git", ["rev-parse", "--show-toplevel"], cwd)
   const [json, branch] = await Promise.all([
-    run("gh", ["repo", "view", "--json", "nameWithOwner,url,defaultBranchRef,isPrivate,hasIssuesEnabled"], cwd),
+    run("gh", ["repo", "view", "--json", REPO_FIELDS], cwd),
     run("git", ["branch", "--show-current"], cwd),
   ])
   const repo = parseRepoView(json, branch.trim())
@@ -298,6 +315,13 @@ export async function getPullRequest(cwd: string, number: number): Promise<PullR
     run("gh", ["api", "--hostname", repo.host, inlinePath, "--paginate"], cwd),
   ])
   return parsePullRequest(json, inlineJson)
+}
+
+/** The repository's own setting decides whether the branch is deleted afterwards. */
+export async function mergePullRequest(cwd: string, number: number, method: MergeMethod, headSha: string): Promise<void> {
+  const repo = await getRepoInfo(cwd)
+  const repoFlag = `${repo.host}/${repo.nameWithOwner}`
+  await run("gh", ["pr", "merge", String(number), "-R", repoFlag, `--${method}`, "--match-head-commit", headSha], cwd)
 }
 
 export async function getPullRequestDiff(cwd: string, number: number): Promise<PullRequestDiff> {

@@ -106,3 +106,12 @@ export function excerpt(text: string): string {
   const start = [...words.slice(0, 15).join(" ")].slice(0, 120).join("")
   return start.length < words.join(" ").length ? `${start}…` : start
 }
+
+/** Why GitHub would refuse to merge an open pull request, or nothing if it can be merged. */
+export function mergeBlocker(pr: PullRequestDetail): string | undefined {
+  if (pr.isDraft) return "This is a draft"
+  if (pr.mergeable === "CONFLICTING" || pr.mergeState === "DIRTY") return "Has conflicts"
+  if (pr.mergeState === "BEHIND") return "Branch is out of date"
+  if (pr.mergeState === "BLOCKED") return "Blocked by required reviews or checks"
+  if (pr.mergeable === "UNKNOWN" || pr.mergeState === "UNKNOWN") return "GitHub is still checking. Refresh in a moment."
+}

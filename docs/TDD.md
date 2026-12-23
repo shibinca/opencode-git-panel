@@ -1,6 +1,6 @@
 # Technical Design Document: `opencode-git-panel`
 
-- **Status**: Slices 1-5 built. Merging, search and account help remain for v1.
+- **Status**: Slices 1-6 built. Search and account help remain for v1.
 - **Target Platform**: OpenCode V2 (`@opencode/plugin` pinned to `2.6.6`, OpenCode Desktop GUI Contract `1.22`)
 - **Location**: `C:\shibin\projects\opencode-git-panel`
 - **Primary Forge (v1)**: GitHub via local `gh` CLI (`2.87+`)
@@ -33,7 +33,7 @@
 8. **Merge**: Merge a PR with any method the repository allows, after a confirmation (see §6.6).
 
 ### 1.2 Non-Goals (Deferred to v2+)
-- **Split diff mode**: v1 ships **unified diff only** (`ui.diffView({ diff, mode: "unified", list: true })`), which fits comfortably in a 420pt side panel without requiring a separate file picker or widening the panel via `isWide`.
+- **Split diff mode**: v1 ships **unified diff only** (`ui.diffView({ diff, mode: "unified" })`), which fits comfortably in a 420pt side panel without requiring a separate file picker or widening the panel via `isWide`.
 - Fork repo switcher (v1 defaults to `gh repo set-default` / `upstream`).
 - Other write operations on GitHub: replying to a line of code, submitting reviews or approvals, editing or deleting review summaries and inline comments, closing or reopening, creating issues, and checking out branches.
 - Merge extras: auto-merge, admin override, and editing the commit message.
@@ -61,7 +61,7 @@ The plugin uses OpenCode V2's **Server + RPC + Desktop GUI** split. All CLI subp
 │   • Master List (ui.virtualList) ─► Detail View:                        │
 │       - Overview (ui.markdown with `source`)                            │
 │       - Comments (ui.markdown with `source`)                            │
-│       - Diff (Diff.FromPatch -> ui.diffView with `list: true`)          │
+│       - Diff (Diff.FromPatch -> ui.diffView, unified)                   │
 │   • Actions: "Send to OpenCode" (Composer.AttachNote, never auto-send), │
 │              "Open in Browser" (System.OpenExternal, http/https only)   │
 │                                                                         │
@@ -433,7 +433,7 @@ Match real captured `gh` stderr strings (saved under `test/fixtures/`):
   2. **Diff (`N files`)**:
      - Lazy-loaded on first visit (`getPullRequestDiff`).
      - Truncation banner if `diff.truncated` (showing omitted file count + *Open diff on GitHub* link).
-     - Rendered using OpenCode Desktop's native **`ui.diffView({ diff, mode: "unified", list: true })`** (collapsible per-file unified diff with native syntax highlighting and intraline diffing).
+     - Rendered using OpenCode Desktop's native **`ui.diffView({ diff, mode: "unified" })`** (unified diff with native syntax highlighting and intraline diffing). Clicking a file's header collapses it, which a line above the diff explains. Desktop ignores `list: true` for `Diff.FromPatch` diffs, so there is no collapsible file list.
 
 #### D. Issue Detail View
 - **Top Action Bar**: `← Back`, **Investigate in OpenCode**, **Open in Browser**
@@ -455,11 +455,11 @@ Match real captured `gh` stderr strings (saved under `test/fixtures/`):
 - The user's own conversation comments have **Edit** and **Delete** icons. Edit opens the text in the same box with **Save** and **Cancel**, and the draft of a new comment comes back afterwards. Delete asks first, showing the start of the comment.
 
 ### 6.6 Merging (Slice 6)
-- **Placement**: a full-width bar below the title and badges, shown only for open PRs when the user has write access (`WRITE`, `MAINTAIN` or `ADMIN`).
-- **Look**: a soft blue tint from the theme (`status-info-bg` fill with `status-info` text), so it is noticeable but calm in light and dark themes. Never a hard-coded colour.
-- **Method**: a small arrow opens a menu with the allowed methods: **Merge commit**, **Squash and merge**, **Rebase and merge**. The user's GitHub default for the repository is preselected.
+- **Placement**: between **Review in OpenCode** and **Open in Browser**, shown only for open PRs when the user has write access (`WRITE`, `MAINTAIN` or `ADMIN`).
+- **Look**: a soft green tint from the theme (`status-success-bg` fill with `status-success` text), the size of the buttons beside it, so it is noticeable but calm in light and dark themes. Never a hard-coded colour.
+- **Method**: the button shows the method, and a small arrow opens a menu with the allowed ones: **Merge PR** (a merge commit), **Squash & Merge**, **Rebase & Merge**. The user's GitHub default for the repository is preselected.
 - **Confirmation**: every merge asks first, showing the PR, the method and the target branch.
-- **When it can't merge**: the bar is disabled and says why.
+- **When it can't merge**: the button is disabled, and a line below the buttons says why.
 
   | PR state | Shown as |
   | --- | --- |
@@ -497,7 +497,7 @@ Build vertically in thin, verifiable end-to-end slices so the experimental GUI r
    - Build minimal side panel calling `Server.RpcAsync("git-panel", "getRepoInfo", {}, { directory: props.directory })`.
    - Verify end-to-end in OpenCode Desktop:
      1. Exact `ServerResponse` payload shape for `context.error(...)`.
-     2. Hardcoded `Diff.FromPatch(...)` + `ui.diffView({ list: true })` rendering.
+     2. Hardcoded `Diff.FromPatch(...)` + `ui.diffView` rendering.
      3. `Composer.AttachNote(...)` card attachment.
 2. **Slice 2 — Pull Request Path (List → Overview → Send to OpenCode)**
    - Implement GraphQL `listPullRequests` (no search branch yet) and `getPullRequest` (overview + files + check summary), plus a simple TTL cache map and parsing tests.
@@ -511,7 +511,7 @@ Build vertically in thin, verifiable end-to-end slices so the experimental GUI r
 5. **Slice 5 — Add Comments**
    - Implement `addComment`, `updateComment`, `deleteComment` and the comment box (§6.5) for PRs and Issues.
 6. **Slice 6 — Merge**
-   - Implement `mergePullRequest`, the merge bar, method menu and confirmation (§6.6), with tests for when merging is allowed.
+   - Implement `mergePullRequest`, the merge button, method menu and confirmation (§6.6), with tests for when merging is allowed.
 7. **Slice 7 — Search & Account Help**
    - Add search for PRs and Issues (GraphQL `search` with `-f searchQuery=...`), which also reaches items older than the newest 20.
    - Add `repo_inaccessible` handling that suggests `gh auth switch`, using real `gh` fixtures.

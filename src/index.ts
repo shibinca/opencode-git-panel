@@ -8,10 +8,11 @@ import {
   getPullRequestDiff,
   listIssues,
   listPullRequests,
+  mergePullRequest,
   updateComment,
 } from "./providers/github.js"
 import { GitPanelRpc } from "./rpc.js"
-import type { ErrorCode, IssueFilter, PullRequestFilter } from "./types.js"
+import type { ErrorCode, IssueFilter, MergeMethod, PullRequestFilter } from "./types.js"
 
 /** Turns a `GitPanelError` into a declared RPC error. */
 async function respond<T, E>(
@@ -55,6 +56,13 @@ export default Plugin.define({
         const { number, body } = input as { number: number; body: string }
         return respond(context, async () => {
           await addComment(cwd, number, body)
+          return {}
+        })
+      },
+      mergePullRequest: (input, context) => {
+        const { number, method, headSha } = input as { number: number; method: MergeMethod; headSha: string }
+        return respond(context, async () => {
+          await mergePullRequest(cwd, number, method, headSha)
           return {}
         })
       },

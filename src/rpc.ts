@@ -126,6 +126,21 @@ export const GitPanelRpc = Rpc.define({
       output: noData,
       errors,
     },
+    /** Merges a pull request, only if `headSha` is still its latest commit. */
+    mergePullRequest: {
+      input: {
+        type: "object",
+        properties: {
+          number: { type: "integer", minimum: 1 },
+          method: { type: "string", enum: ["merge", "squash", "rebase"] },
+          headSha: { type: "string", minLength: 40 },
+        },
+        required: ["number", "method", "headSha"],
+        additionalProperties: false,
+      },
+      output: noData,
+      errors,
+    },
   },
   events: {},
 })
