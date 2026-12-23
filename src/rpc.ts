@@ -1,0 +1,52 @@
+import { Rpc } from "@opencode/plugin/rpc"
+
+const noData = { type: "object", additionalProperties: false } as const
+
+const errors = {
+  not_a_git_repo: noData,
+  cli_not_found: noData,
+  not_authenticated: noData,
+  not_found: noData,
+  command_failed: noData,
+} as const
+
+// Outputs are only checked at the top level. `types.ts` describes their full shape.
+export const GitPanelRpc = Rpc.define({
+  id: "git-panel",
+  methods: {
+    /** Returns `PullRequestList`. */
+    listPullRequests: {
+      input: {
+        type: "object",
+        properties: {
+          state: { type: "string", enum: ["open", "closed", "merged", "all"] },
+          force: { type: "boolean" },
+        },
+        required: ["state"],
+        additionalProperties: false,
+      },
+      output: {
+        type: "object",
+        properties: { repo: { type: "object" }, items: { type: "array" }, hasMore: { type: "boolean" } },
+        required: ["repo", "items", "hasMore"],
+      },
+      errors,
+    },
+    /** Returns `{ detail: PullRequestDetail }`. */
+    getPullRequest: {
+      input: {
+        type: "object",
+        properties: { number: { type: "integer", minimum: 1 } },
+        required: ["number"],
+        additionalProperties: false,
+      },
+      output: {
+        type: "object",
+        properties: { detail: { type: "object" } },
+        required: ["detail"],
+      },
+      errors,
+    },
+  },
+  events: {},
+})

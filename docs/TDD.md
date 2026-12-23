@@ -294,7 +294,7 @@ RPC ID: **`"git-panel"`**
 | Method | Input | Output | Notes |
 | --- | --- | --- | --- |
 | `getRepoInfo` | `{ force?: boolean }` | `{ repo: RepoInfo }` | Resolves canonical repo once (respecting `gh repo set-default` / `upstream` on forks). |
-| `listPullRequests` | `{ state?: "open" \| "closed" \| "merged" \| "all", query?: string, limit?: number, force?: boolean }` | `{ items: PullRequestSummary[], repo: RepoInfo }` | Uses single GraphQL query (~30 KB for 50 PRs). Defaults: `state: "open"`, `limit: 50`. |
+| `listPullRequests` | `{ state?: "open" \| "closed" \| "merged" \| "all", query?: string, limit?: number, force?: boolean }` | `{ items: PullRequestSummary[], repo: RepoInfo }` | Uses single GraphQL query (~30 KB for 50 PRs). Defaults: `state: "open"`. As built: returns the newest 20 plus `hasMore`, because load time grows with the number fetched (about 2-3s for 20 vs 3-5s for 50). |
 | `getPullRequest` | `{ number: number, force?: boolean }` | `{ detail: PullRequestDetail }` | Full PR body, detailed check counts, changed files, conversation & inline review comments. |
 | `getPullRequestDiff` | `{ number: number, force?: boolean }` | `{ diff: PullRequestDiff }` | Net unified diff (`gh pr diff <num>`, without `--patch`), truncated cleanly at a `diff --git ` file boundary if > 1.5 MiB. |
 | `listIssues` | `{ state?: "open" \| "closed" \| "all", query?: string, limit?: number, force?: boolean }` | `{ items: IssueSummary[], repo: RepoInfo, issuesDisabled: boolean }` | Defaults: `state: "open"`, `limit: 50`. Returns `issuesDisabled: true` + `items: []` if repo has Issues turned off. |
@@ -302,7 +302,11 @@ RPC ID: **`"git-panel"`**
 
 ### 4.3 Declared Typed RPC Errors & GUI Transport Verification
 
-`ServerResponse` in the GUI exposes `{ ok, status, json, text, error?: string }`. Because `error` is typed only as a string, **Slice 1 (Spike) must explicitly verify how `context.error(type, message, data)` is serialized into `ServerResponse` (`res.json` vs `res.error`)** before building the rest of the error screens, and wrap extraction in a single `parseRpcError(res)` helper.
+Verified in Slice 1 against the live server and the Desktop source. `ServerResponse.json` is the raw HTTP body:
+- **Success**: `res.json.output` holds the method's result (not `res.json` itself).
+- **Declared error** (HTTP 400): `res.json` is `{ _tag: "RpcError", type, message, data }`. Use `type` to pick the screen and `message` for the text.
+- **Plugin still loading**: the first call to a newly opened folder can fail with type `rpc.unavailable`, so the GUI retries for a few seconds.
+- **Transport failure**: `status` is `0`, there is no `json`, and `res.error` holds the reason.
 
 | Error Key | Meaning | GUI Handling |
 | --- | --- | --- |
@@ -356,7 +360,10 @@ Match real captured `gh` stderr strings (saved under `test/fixtures/`):
 - `Could not resolve to a PullRequest` / `Could not resolve to an Issue` → `not_found`
 - Anything else → `command_failed`
 
-### 5.5 Caching & Timeouts (`src/cache.ts`)
+### 5.5 Caching & Timeouts
+
+> **As built in Slice 2:** only the repo lookup is cached (60s, in `src/providers/github.ts`), because every call needs it. The GUI keeps loaded lists in memory, so there is no `src/cache.ts`. Add the caching below only if it proves necessary.
+
 - Omitted in Slice 1 (Spike). Added once PR listing is wired up as a simple in-memory TTL `Map` keyed by `(directory, method, paramsHash)`:
   - `getRepoInfo`: 60s TTL
   - `listPullRequests` / `listIssues`: 30s TTL

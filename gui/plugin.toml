@@ -1,0 +1,8 @@
+#:schema ../node_modules/@opencode/plugin/gui-experimental/plugin.schema.json
+id = "git-panel"
+name = "Git Panel"
+version = "0.1.0"
+contract = "1.22"
+entry = "init.ts"
+description = "Browse repository pull requests, issues, comments, and diffs in a session side panel."
+capabilities = ["server-rpc"]
