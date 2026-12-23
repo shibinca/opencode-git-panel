@@ -1,6 +1,6 @@
 # Technical Design Document: `opencode-git-panel`
 
-- **Status**: Revised (Ready for Slice 1 Spike)
+- **Status**: Slices 1-4 built. Comments, merging, search and account help remain for v1.
 - **Target Platform**: OpenCode V2 (`@opencode/plugin` pinned to `2.6.6`, OpenCode Desktop GUI Contract `1.22`)
 - **Location**: `C:\shibin\projects\opencode-git-panel`
 - **Primary Forge (v1)**: GitHub via local `gh` CLI (`2.87+`)
@@ -29,11 +29,14 @@
    - Use neutral naming (`opencode-git-panel`, RPC ID `git-panel`) and keep the RPC contract forge-neutral so GitLab (`glab`) can be added later without renaming the plugin or rewriting the GUI.
 6. **Zero-config authentication (v1)**:
    - Delegate authentication to the user's existing local `gh` CLI login (`gh auth login` / `gh auth switch`). Never store tokens.
+7. **Comment**: Post a comment on a PR or an Issue from its Comments tab (see §6.5).
+8. **Merge**: Merge a PR with any method the repository allows, after a confirmation (see §6.6).
 
 ### 1.2 Non-Goals (Deferred to v2+)
 - **Split diff mode**: v1 ships **unified diff only** (`ui.diffView({ diff, mode: "unified", list: true })`), which fits comfortably in a 420pt side panel without requiring a separate file picker or widening the panel via `isWide`.
 - Fork repo switcher (v1 defaults to `gh repo set-default` / `upstream`).
-- Write operations on GitHub (posting comments, submitting PR reviews, approving, merging, closing, creating issues, checking out branches).
+- Other write operations on GitHub: replying to a line of code, submitting reviews or approvals, editing or deleting comments, closing or reopening, creating issues, and checking out branches.
+- Merge extras: auto-merge, admin override, and editing the commit message.
 - Cross-repository global inbox across unrelated projects.
 - GitLab (`glab`) / Bitbucket / Azure DevOps implementations.
 - TUI (`./tui`) surface.
@@ -299,6 +302,8 @@ RPC ID: **`"git-panel"`**
 | `getPullRequestDiff` | `{ number: number, force?: boolean }` | `{ diff: PullRequestDiff }` | Net unified diff (`gh pr diff <num>`, without `--patch`), without the files Desktop cannot show (see §7). |
 | `listIssues` | `{ state?: "open" \| "closed" \| "all", query?: string, limit?: number, force?: boolean }` | `{ items: IssueSummary[], repo: RepoInfo, issuesDisabled: boolean }` | Defaults: `state: "open"`, `limit: 50`. As built: returns the newest 20 plus `hasMore`, like `listPullRequests`. When Issues are turned off, `items` is empty and the panel reads `repo.issuesEnabled`. |
 | `getIssue` | `{ number: number, force?: boolean }` | `{ detail: IssueDetail }` | Full issue body and comments. |
+| `addComment` *(Slice 5)* | `{ number: number, body: string }` | `{}` | Posts a comment. PRs and Issues share one numbering and one GitHub endpoint, so one method serves both. |
+| `mergePullRequest` *(Slice 6)* | `{ number: number, method: "merge" \| "squash" \| "rebase", headSha: string }` | `{}` | Merges the PR only if its latest commit is still `headSha`. |
 
 ### 4.3 Declared Typed RPC Errors & GUI Transport Verification
 
@@ -343,11 +348,16 @@ For `gh api graphql`, pass strings (owner, name, search text) with `-f` and only
 | Operation | Exact `gh` Invocation | Notes |
 | --- | --- | --- |
 | Detect repo | `gh repo view --json nameWithOwner,url,defaultBranchRef,isPrivate,hasIssuesEnabled` | Respects `gh repo set-default` & fork `upstream`. |
-| List PRs | `gh api graphql --hostname <host> -f owner=<owner> -f name=<name> -F limit=<limit> -f query=...` | Single GraphQL query returning PR metadata, `comments { totalCount }`, `reviews`, and `commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }` (~30 KB for 50 PRs vs ~381 KB with `gh pr list --json`). Search (`searchQuery` via GraphQL `search`) is added in Slice 5. |
+| List PRs | `gh api graphql --hostname <host> -f owner=<owner> -f name=<name> -F limit=<limit> -f query=...` | Single GraphQL query returning PR metadata, `comments { totalCount }`, `reviews`, and `commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }` (~30 KB for 50 PRs vs ~381 KB with `gh pr list --json`). Search (`searchQuery` via GraphQL `search`) is added in Slice 7. |
 | PR Detail | `gh pr view <num> -R <repoFlag> --json number,title,body,state,isDraft,mergeable,url,author,headRefName,baseRefName,labels,assignees,reviewRequests,reviewDecision,statusCheckRollup,files,comments,reviews,additions,deletions,changedFiles,createdAt,updatedAt` + `gh api --hostname <host> repos/<owner>/<repo>/pulls/<num>/comments --paginate` (best-effort for inline code review comments) | Computes detailed `checks: { total, passed, failed, pending, state }` and merges conversation comments, review summaries, and inline code comments chronologically. |
 | PR Diff | `gh pr diff <num> -R <repoFlag>` | **No `--patch` flag** (`--patch` outputs per-commit patches instead of the net PR diff). Whole files are dropped to fit Desktop's limits (see §7), recorded in `omittedFiles`. |
 | List Issues | `gh api graphql --hostname <host> -f owner=<owner> -f name=<name> -F limit=<limit> -f query=...` | Reuses the lightweight GraphQL approach from PRs (avoids downloading all issue comment bodies just for counts — ~245 KB / 7.9s with `gh issue list`). If `repo.issuesEnabled === false` or `gh` reports issues disabled, returns `{ items: [], issuesDisabled: true }` instead of failing. |
 | Issue Detail | `gh issue view <num> -R <repoFlag> --json number,title,body,state,url,author,labels,assignees,comments,createdAt,updatedAt` | Normalized to `IssueDetail`. |
+
+| Add Comment *(Slice 5)* | `gh api --method POST --hostname <host> repos/<owner>/<repo>/issues/<num>/comments -F body=@-` | The text goes through stdin, so its length and special characters are safe on Windows. |
+| Merge PR *(Slice 6)* | `gh pr merge <num> -R <repoFlag> --merge\|--squash\|--rebase --match-head-commit <headSha>` | Never passes `--admin`, `--auto` or `--delete-branch`. The repository's own setting decides whether the branch is deleted. |
+
+For merging, `gh repo view` also reads `viewerPermission`, `viewerDefaultMergeMethod`, `mergeCommitAllowed`, `squashMergeAllowed` and `rebaseMergeAllowed`, and PR details also read `headRefOid` and `mergeStateStatus`.
 
 ### 5.4 Error Classification (Backed by Real `gh` Fixtures)
 Match real captured `gh` stderr strings (saved under `test/fixtures/`):
@@ -435,10 +445,36 @@ Match real captured `gh` stderr strings (saved under `test/fixtures/`):
   - **Never auto-send** (`Composer.SendAttachment` is intentionally unused and `server-write` is not requested). The plugin only calls `Composer.AttachNote`, `Composer.SetText` (only when the composer is empty or holds just the panel's own prompts) and `Composer.Focus()`, leaving submission strictly in the user's hands.
 - **Link sanitization**: `onLink` handlers and browser buttons validate URLs through `safeOpenExternal(url)` which allows **only `http:` and `https:`** protocols before calling `System.OpenExternal(url)` (blocking `file:`, `javascript:`, custom OS URI schemes, etc.).
 
+### 6.5 Adding Comments (Slice 5)
+- A multiline text box and a **Comment** button sit below the list in the **Comments** tab, for PRs and Issues.
+- The button is disabled while the text is empty or a comment is being posted.
+- After posting, the box is cleared and the item reloads. On failure, the text stays and the error is shown.
+- Drafts are kept per item while the panel is open, so switching tabs doesn't lose or misplace them.
+
+### 6.6 Merging (Slice 6)
+- **Placement**: a full-width bar below the title and badges, shown only for open PRs when the user has write access (`WRITE`, `MAINTAIN` or `ADMIN`).
+- **Look**: a soft blue tint from the theme (`status-info-bg` fill with `status-info` text), so it is noticeable but calm in light and dark themes. Never a hard-coded colour.
+- **Method**: a small arrow opens a menu with the allowed methods: **Merge commit**, **Squash and merge**, **Rebase and merge**. The user's GitHub default for the repository is preselected.
+- **Confirmation**: every merge asks first, showing the PR, the method and the target branch.
+- **When it can't merge**: the bar is disabled and says why.
+
+  | PR state | Shown as |
+  | --- | --- |
+  | Draft | "This is a draft" |
+  | `CONFLICTING` | "Has conflicts" |
+  | `BEHIND` | "Branch is out of date" |
+  | `BLOCKED` | "Blocked by required reviews or checks" |
+  | `UNKNOWN` | "GitHub is still checking. Refresh in a moment." |
+
+- `UNSTABLE` (optional checks failed or still running) can still merge, but the confirmation says so.
+- **New commits**: if the branch changed since the PR was opened in the panel, GitHub refuses the merge and the panel asks the user to refresh.
+- **Afterwards**: the PR reloads, and the panel reports it as merged only when GitHub does. In a repository with a merge queue, the PR may stay open for a while.
+
 ---
 
 ## 7. Security, Performance & Edge Cases
 
+- **Writes are always deliberate**: comments and merges only follow a click by the user, and merges also need a confirmation. A write that fails or times out is never retried automatically, because it may have reached GitHub.
 - **No shell injection**: Always call `execFile("gh", [...])` and `execFile("git", [...])` with argument arrays.
 - **Diff limits**: Desktop's `Diff.FromPatch()` throws above 64 files, 10,000 lines in one file, or 2 MiB. The server drops whole files that would exceed these limits (with a 1.5 MB total) and returns `omittedFiles`, so the patch always stays valid. GitHub itself refuses diffs above 300 files, which the panel shows as an error.
 - **Bounded composer notes**: Cap attached note payloads at ~12 KiB (body + up to 10 recent comments + changed file list).
@@ -469,8 +505,14 @@ Build vertically in thin, verifiable end-to-end slices so the experimental GUI r
 4. **Slice 4 — Issues Path**
    - Implement GraphQL `listIssues` (including `issuesDisabled` empty state) and `getIssue`, with parsing tests.
    - Build Issues list, detail Overview & Comments tabs, and the *Send to OpenCode* action.
-5. **Slice 5 — Polish**
-   - Add search input (using GraphQL `search` with `-f searchQuery=...`), persisted `Store.Value("preferences")` (last active tab/filter), `BindHotState`, dynamic `tabTitle` open-PR badge counts, and `repo_inaccessible` (`gh auth switch`) handling with real `gh` fixtures.
+5. **Slice 5 — Add Comments**
+   - Implement `addComment` and the comment box (§6.5) for PRs and Issues.
+6. **Slice 6 — Merge**
+   - Implement `mergePullRequest`, the merge bar, method menu and confirmation (§6.6), with tests for when merging is allowed.
+7. **Slice 7 — Search & Account Help**
+   - Add search for PRs and Issues (GraphQL `search` with `-f searchQuery=...`), which also reaches items older than the newest 20.
+   - Add `repo_inaccessible` handling that suggests `gh auth switch`, using real `gh` fixtures.
+   - Optional, only if wanted: remember the last tab and filter (`Store.Value("preferences")`), and show the open PR count in `tabTitle`.
 
 ---
 
