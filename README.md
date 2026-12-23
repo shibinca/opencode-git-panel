@@ -68,7 +68,7 @@ bun test                # Run unit tests
 ## Roadmap
 
 - **v1**: GitHub PRs, Issues, Comments, Native Unified Diffs, sending them to OpenCode, adding comments, and merging PRs
-- **v2+**: Split diff mode, fork repo switcher, GitLab (`glab`) provider, more write actions (review, inline replies, create issue, checkout PR branch), and optional OpenCode agent tools
+- **v2+**: Comments on diff lines sent to OpenCode, split diff mode, fork repo switcher, GitLab (`glab`) provider, more write actions (review, inline replies, create issue, checkout PR branch), and optional OpenCode agent tools
 
 ## License
 

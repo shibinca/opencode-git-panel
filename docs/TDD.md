@@ -37,6 +37,7 @@
 - Fork repo switcher (v1 defaults to `gh repo set-default` / `upstream`).
 - Other write operations on GitHub: replying to a line of code, submitting reviews or approvals, editing or deleting comments, closing or reopening, creating issues, and checking out branches.
 - Merge extras: auto-merge, admin override, and editing the commit message.
+- Commenting on diff lines and sending those comments to OpenCode. Desktop's `Comments.Add` can attach a line comment to the composer, but `ui.diffView` offers no way to pick a line in a diff made with `Diff.FromPatch`. Revisit when Desktop adds that, rather than building our own diff view.
 - Cross-repository global inbox across unrelated projects.
 - GitLab (`glab`) / Bitbucket / Azure DevOps implementations.
 - TUI (`./tui`) surface.
