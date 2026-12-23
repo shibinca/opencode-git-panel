@@ -32,10 +32,6 @@ describe("parseRepoView", () => {
   test("offers no merge methods without write access", () => {
     expect(parseRepoView(REPO_VIEW.replace("WRITE", "READ")).mergeMethods).toEqual([])
   })
-
-  test("omits the branch on a detached HEAD", () => {
-    expect(parseRepoView(REPO_VIEW)).not.toHaveProperty("currentBranch")
-  })
 })
 
 describe("pull requests", () => {

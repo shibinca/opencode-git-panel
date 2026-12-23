@@ -89,6 +89,16 @@ const STALE_MS = 30_000
 // The server allows 25 seconds per command and runs up to three in a row.
 const RPC_TIMEOUT_SECONDS = 90
 
+/** Says that a list is cut short. Filtering a search can leave nothing to show, and then the list says so itself. */
+function moreMessage({ items, hasMore }: PullRequestList | IssueList, search: string): UiNode | null {
+  if (!hasMore || !items.length) return null
+  return message(
+    search
+      ? `Showing the first ${items.length} matches. Narrow the search to find others.`
+      : `Showing the newest ${items.length}. Search to find others.`,
+  )
+}
+
 export default plugin.defineWindow((ctx) => {
   const Server = ctx.GetService("Server")
   const Layout = ctx.GetService("Layout")
@@ -137,6 +147,8 @@ export default plugin.defineWindow((ctx) => {
       const list = await call<PullRequestList>(directory, "listPullRequests", { state: state.filter, search: state.search, force })
       if (state.listLoad !== load) return
       load.pending = false
+      // Try again on the next visit.
+      if (list.tag === "error") load.time = 0
       if (quiet && list.tag === "error") Toast.Error("Could not update the list", list.message)
       else state.list = list
       if (list.tag === "ready") state.repo = list.value.repo
@@ -210,6 +222,7 @@ export default plugin.defineWindow((ctx) => {
       const issues = await call<IssueList>(directory, "listIssues", { state: state.issueFilter, search: state.issueSearch, force })
       if (state.issuesLoad !== load) return
       load.pending = false
+      if (issues.tag === "error") load.time = 0
       if (quiet && issues.tag === "error") Toast.Error("Could not update the list", issues.message)
       else state.issues = issues
       if (issues.tag === "ready") state.repo = issues.value.repo
@@ -471,7 +484,7 @@ export default plugin.defineWindow((ctx) => {
       input: { number: pr.number, method, headSha: pr.headSha },
       failure: "Could not merge the pull request",
       onDone: (reload) => {
-        loadList(directory, state)
+        loadList(directory, state, { quiet: state.list.tag === "ready" })
         if (reload === "failed") return
         // Only a fresh page can tell whether it is merged. The user may also have opened something else.
         const { selected } = state
@@ -570,7 +583,7 @@ export default plugin.defineWindow((ctx) => {
       }),
       issues?.tag === "loading" ? message("Loading issues…") : null,
       issues?.tag === "error" ? message(issues.message) : null,
-      issues?.tag === "ready" && issues.value.hasMore ? message(`Showing the newest ${issues.value.items.length}. Search to find others.`) : null,
+      issues?.tag === "ready" ? moreMessage(issues.value, state.issueSearch) : null,
       issues?.tag === "ready"
         ? issueList(view, {
             items: issues.value.items,
@@ -626,7 +639,7 @@ export default plugin.defineWindow((ctx) => {
       }),
       list.tag === "loading" ? message("Loading pull requests…") : null,
       list.tag === "error" ? message(list.message) : null,
-      list.tag === "ready" && list.value.hasMore ? message(`Showing the newest ${list.value.items.length}. Search to find others.`) : null,
+      list.tag === "ready" ? moreMessage(list.value, state.search) : null,
       list.tag === "ready"
         ? pullRequestList(view, {
             items: list.value.items,
@@ -712,12 +725,14 @@ export default plugin.defineWindow((ctx) => {
     return (section === "issues" ? issuesLoad : listLoad)?.pending ?? false
   }
 
+  /** Always reloads the list too, as that also looks up the repository again. Behind an open item it does so quietly. */
   function refresh(directory: string, state: DirectoryState) {
     const { selectedIssue, selected } = state
+    const hasItem = Boolean(selectedIssue ?? selected)
     if (selectedIssue) loadIssue(directory, state, selectedIssue.number)
     else if (selected) loadDetail(directory, state, selected.number, selected.tab)
-    else if (state.section === "issues") loadIssues(directory, state, { force: true })
-    else loadList(directory, state, { force: true })
+    if (state.section === "issues") loadIssues(directory, state, { force: true, quiet: hasItem && state.issues?.tag === "ready" })
+    else loadList(directory, state, { force: true, quiet: hasItem && state.list.tag === "ready" })
     changed.Fire()
   }
 

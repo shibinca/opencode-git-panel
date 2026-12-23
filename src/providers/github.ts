@@ -321,7 +321,10 @@ export async function listPullRequests(
 export async function listIssues(cwd: string, state: IssueFilter, text = "", force?: boolean): Promise<IssueList> {
   const found = await getRepoInfo(cwd, force)
   // GitHub keeps old issues when Issues are turned off, so don't list them.
-  if (!found.issuesEnabled) return { repo: found, items: [], hasMore: false }
+  if (!found.issuesEnabled) {
+    const { repo } = await withBranch(cwd, found, Promise.resolve(""))
+    return { repo, items: [], hasMore: false }
+  }
   const query = text.trim() ? search(cwd, found, "issue", state, text) : queryList(cwd, found, ISSUES_QUERY, state)
   const { repo, json } = await withBranch(cwd, found, query)
   return { repo, ...parseIssueList(json) }
