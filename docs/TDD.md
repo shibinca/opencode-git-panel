@@ -33,7 +33,7 @@
 8. **Merge**: Merge a PR with any method the repository allows, after a confirmation (see §6.6).
 
 ### 1.2 Non-Goals (Deferred to v2+)
-- **Split diff mode**: v1 ships **unified diff only** (`ui.diffView({ diff, mode: "unified", list: true })`), which fits comfortably in a 420pt side panel without requiring a separate file picker or widening the panel via `isWide`.
+- **Split diff mode**: v1 ships **unified diff only** (`ui.diffView({ diff, mode: "unified" })`), which fits comfortably in a 420pt side panel without requiring a separate file picker or widening the panel via `isWide`.
 - Fork repo switcher (v1 defaults to `gh repo set-default` / `upstream`).
 - Other write operations on GitHub: replying to a line of code, submitting reviews or approvals, editing or deleting review summaries and inline comments, closing or reopening, creating issues, and checking out branches.
 - Merge extras: auto-merge, admin override, and editing the commit message.
@@ -61,7 +61,7 @@ The plugin uses OpenCode V2's **Server + RPC + Desktop GUI** split. All CLI subp
 │   • Master List (ui.virtualList) ─► Detail View:                        │
 │       - Overview (ui.markdown with `source`)                            │
 │       - Comments (ui.markdown with `source`)                            │
-│       - Diff (Diff.FromPatch -> ui.diffView with `list: true`)          │
+│       - Diff (Diff.FromPatch -> ui.diffView, unified)                   │
 │   • Actions: "Send to OpenCode" (Composer.AttachNote, never auto-send), │
 │              "Open in Browser" (System.OpenExternal, http/https only)   │
 │                                                                         │
@@ -497,7 +497,7 @@ Build vertically in thin, verifiable end-to-end slices so the experimental GUI r
    - Build minimal side panel calling `Server.RpcAsync("git-panel", "getRepoInfo", {}, { directory: props.directory })`.
    - Verify end-to-end in OpenCode Desktop:
      1. Exact `ServerResponse` payload shape for `context.error(...)`.
-     2. Hardcoded `Diff.FromPatch(...)` + `ui.diffView({ list: true })` rendering.
+     2. Hardcoded `Diff.FromPatch(...)` + `ui.diffView` rendering.
      3. `Composer.AttachNote(...)` card attachment.
 2. **Slice 2 — Pull Request Path (List → Overview → Send to OpenCode)**
    - Implement GraphQL `listPullRequests` (no search branch yet) and `getPullRequest` (overview + files + check summary), plus a simple TTL cache map and parsing tests.

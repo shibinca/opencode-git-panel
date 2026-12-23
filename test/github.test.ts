@@ -78,6 +78,8 @@ describe("pull requests", () => {
       labels: [{ name: "bug" }],
       body: "Adds widgets.",
       mergeable: "MERGEABLE",
+      mergeStateStatus: "CLEAN",
+      headRefOid: "a".repeat(40),
       statusCheckRollup: [],
       files: [{ path: "a.ts", additions: 1, deletions: 0 }],
       comments: [
@@ -104,6 +106,9 @@ describe("pull requests", () => {
     expect(detail).toMatchObject({
       author: "octocat",
       labels: ["bug"],
+      mergeable: "MERGEABLE",
+      mergeState: "CLEAN",
+      headSha: "a".repeat(40),
       checks: { state: "none" },
       files: [{ path: "a.ts", additions: 1, deletions: 0 }],
     })

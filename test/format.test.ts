@@ -99,6 +99,7 @@ test("mergeBlocker says why a pull request can't be merged", () => {
   expect(mergeBlocker({ ...pr, mergeState: "UNSTABLE" })).toBeUndefined()
   expect(mergeBlocker({ ...pr, isDraft: true, mergeState: "DRAFT" })).toContain("draft")
   expect(mergeBlocker({ ...pr, mergeable: "CONFLICTING", mergeState: "DIRTY" })).toContain("conflicts")
+  expect(mergeBlocker({ ...pr, mergeState: "DIRTY" })).toContain("conflicts")
   expect(mergeBlocker({ ...pr, mergeState: "BEHIND" })).toContain("out of date")
   expect(mergeBlocker({ ...pr, mergeState: "BLOCKED" })).toContain("Blocked")
   expect(mergeBlocker({ ...pr, mergeable: "UNKNOWN", mergeState: "UNKNOWN" })).toContain("still checking")

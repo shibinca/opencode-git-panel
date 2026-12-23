@@ -271,7 +271,7 @@ type MergeProps = {
 function mergeButton(view: View, pr: PullRequestDetail, props: MergeProps): UiNode {
   const { method, merging } = props
   if (merging || mergeBlocker(pr))
-    return ui.button({ text: MERGE_LABELS[method], icon: "branch", size: "small", disabled: true, loading: merging })
+    return ui.button({ text: MERGE_LABELS[method], icon: "branch", size: "small", disabled: !merging, loading: merging })
   const button = { align: "center", justify: "center", hover: "surface-hover", role: "button", focusable: true } as const
   return ui.row({ h: 24, shrink: false, align: "stretch", radius: 6, clip: 6, fill: "status-success-bg", border: "status-success" }, [
     ui.row({ ...button, px: 10, gap: 6, label: MERGE_LABELS[method], onPress: view.Handler(props.onMerge) }, [

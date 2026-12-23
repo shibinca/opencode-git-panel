@@ -72,6 +72,9 @@ type DirectoryState = {
  */
 type RpcBody<T> = { output?: T; type?: string; message?: string }
 
+/** How a reload ended. "failed" was already reported, and "skipped" means the item is no longer open or a newer reload took over. */
+type Reload = "ready" | "failed" | "skipped"
+
 // The server allows 25 seconds per command and runs up to three in a row.
 const RPC_TIMEOUT_SECONDS = 90
 
@@ -159,19 +162,22 @@ export default plugin.defineWindow((ctx) => {
     method: string,
     selected: { number: number; detail: Load<T>; fetches?: number },
     isOpen: () => boolean,
-  ) {
+  ): Promise<Reload> {
     const fetch = (selected.fetches ?? 0) + 1
     selected.fetches = fetch
     const result = await call<{ detail: T }>(directory, method, { number: selected.number })
-    if (!isOpen() || selected.fetches !== fetch) return
-    if (result.tag === "ready") selected.detail = { tag: "ready", value: result.value.detail }
-    else if (selected.detail.tag !== "ready") selected.detail = result
-    else Toast.Error("Your change was saved, but the page could not reload", "Click Refresh to see it.")
+    if (!isOpen() || selected.fetches !== fetch) return "skipped"
+    if (result.tag !== "ready" && selected.detail.tag === "ready") {
+      Toast.Error("Your change was saved, but the page could not reload", "Click Refresh to see it.")
+      return "failed"
+    }
+    selected.detail = result.tag === "ready" ? { tag: "ready", value: result.value.detail } : result
     changed.Fire()
+    return result.tag === "ready" ? "ready" : "skipped"
   }
 
-  async function fetchDetail(directory: string, state: DirectoryState, selected: Selected) {
-    await fetchInto<PullRequestDetail>(directory, "getPullRequest", selected, () => state.selected === selected)
+  function fetchDetail(directory: string, state: DirectoryState, selected: Selected) {
+    return fetchInto<PullRequestDetail>(directory, "getPullRequest", selected, () => state.selected === selected)
   }
 
   function loadDetail(directory: string, state: DirectoryState, number: number, tab: DetailTab = "conversation") {
@@ -194,8 +200,8 @@ export default plugin.defineWindow((ctx) => {
     })
   }
 
-  async function fetchIssue(directory: string, state: DirectoryState, selected: SelectedIssue) {
-    await fetchInto<IssueDetail>(directory, "getIssue", selected, () => state.selectedIssue === selected)
+  function fetchIssue(directory: string, state: DirectoryState, selected: SelectedIssue) {
+    return fetchInto<IssueDetail>(directory, "getIssue", selected, () => state.selectedIssue === selected)
   }
 
   function loadIssue(directory: string, state: DirectoryState, number: number) {
@@ -287,26 +293,28 @@ export default plugin.defineWindow((ctx) => {
   }
 
   /** Reloads the open item in place, so the page doesn't jump back to the top. */
-  async function reload(directory: string, state: DirectoryState, number: number) {
+  async function reload(directory: string, state: DirectoryState, number: number): Promise<Reload> {
     const { selectedIssue, selected } = state
-    if (selectedIssue?.number === number) await fetchIssue(directory, state, selectedIssue)
-    else if (selected?.number === number) await fetchDetail(directory, state, selected)
+    if (selectedIssue?.number === number) return fetchIssue(directory, state, selectedIssue)
+    if (selected?.number === number) return fetchDetail(directory, state, selected)
+    return "skipped"
   }
 
   /** Sends one change to GitHub and reloads the item. A failed change may still have reached GitHub, so it is never retried. */
   async function sendChange(
     directory: string,
     state: DirectoryState,
-    change: { number: number; key: string; method: string; input: object; failure: string; onDone: () => void },
+    change: { number: number; key: string; method: string; input: object; failure: string; onDone: (reload: Reload) => void },
   ) {
     posting.add(change.key)
     changed.Fire()
     const result = await call<object>(directory, change.method, change.input)
     if (result.tag === "ready") {
-      await reload(directory, state, change.number)
-      change.onDone()
+      change.onDone(await reload(directory, state, change.number))
     } else if (result.tag === "error") {
-      Toast.Error(change.failure, `${result.message} Refresh before trying again, in case it went through.`)
+      // Some messages already say when to refresh.
+      const hint = /refresh/i.test(result.message) ? "" : " Refresh before trying again, in case it went through."
+      Toast.Error(change.failure, result.message + hint)
     }
     posting.delete(change.key)
     changed.Fire()
@@ -382,7 +390,7 @@ export default plugin.defineWindow((ctx) => {
     changed.Fire()
   }
 
-  async function merge(directory: string, state: DirectoryState, selected: Selected, pr: PullRequestDetail, method: MergeMethod) {
+  async function merge(directory: string, state: DirectoryState, pr: PullRequestDetail, method: MergeMethod) {
     const { failed, pending } = pr.checks
     const checks = failed || pending ? `\n\nChecks: ${failed} failed, ${pending} still running.` : ""
     const confirmed = await Dialog.ConfirmAsync({
@@ -398,13 +406,17 @@ export default plugin.defineWindow((ctx) => {
       method: "mergePullRequest",
       input: { number: pr.number, method, headSha: pr.headSha },
       failure: "Could not merge the pull request",
-      onDone: () => {
+      onDone: (reload) => {
         loadList(directory, state)
-        const { detail } = selected
-        if (detail.tag !== "ready") return
-        if (detail.value.state === "MERGED") Toast.Success(`Merged pull request #${pr.number}`)
+        if (reload === "failed") return
+        // Only a fresh page can tell whether it is merged. The user may also have opened something else.
+        const { selected } = state
+        const detail = reload === "ready" && selected?.number === pr.number ? selected.detail : undefined
+        const accepted = `GitHub accepted the merge of pull request #${pr.number}`
+        if (detail?.tag !== "ready") Toast.Info(accepted)
+        else if (detail.value.state === "MERGED") Toast.Success(`Merged pull request #${pr.number}`)
         // A merge queue merges later.
-        else Toast.Info("GitHub accepted the merge", `Pull request #${pr.number} is not merged yet. Refresh in a moment.`)
+        else Toast.Info(accepted, "It is not merged yet. Refresh in a moment.")
       },
     })
   }
@@ -603,7 +615,7 @@ export default plugin.defineWindow((ctx) => {
                 method,
                 hasMenu: repo.mergeMethods.length > 1,
                 merging: posting.has(mergeKey(directory, selected.number)),
-                onMerge: () => merge(directory, state, selected, detail.value, method),
+                onMerge: () => merge(directory, state, detail.value, method),
                 onMenu: () => chooseMergeMethod(state, repo),
               },
               onAttach: () => attachPullRequest(repo, detail.value),
