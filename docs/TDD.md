@@ -159,7 +159,7 @@ name = "Git Panel"
 version = "0.1.0"
 contract = "1.22"
 entry = "init.ts"
-description = "Browse repository pull requests, issues, comments, and diffs in a session side panel."
+description = "GitHub PRs and Issues in a side panel."
 capabilities = ["server-rpc"]
 
 [[stores]]
@@ -394,11 +394,11 @@ Match real captured `gh` stderr strings (saved under `test/fixtures/`):
 
 ### 6.1 Contributions (`gui/init.ts`)
 1. **Side Panel (`ctx.AddPanel`)**:
-   - `id: "main"`, `title: "Git"`, `icon: "branch"` *(verified host icon name; not `git-branch`)*, `width: 420`, `launcher: true`.
+   - `id: "main"`, `title: "Git"`, `description: "PRs and Issues"`, `icon: "branch"` *(verified host icon name; not `git-branch`)*, `width: 420`, `launcher: true`.
    - `tabTitle(sessionId)`: shows `"Git"` (or `"Git (N)"` when open PR count is cached for that session's directory).
    - `render(view, props)`: synchronous, wrapped in `view.Memo`, reading `props.directory`, `props.sessionId`, `props.active`, `props.width`, `props.height`.
 2. **Commands (`ctx.AddCommand`)**:
-   - `id: "toggle"`, `title: "Git Panel: Toggle panel"`, `bind: "mod+shift+g"`, `run: () => Layout.TogglePanel("main")`.
+   - `id: "toggle"`, `title: "Git Panel: Toggle panel"`, `bind: "mod+shift+h"` (Desktop already uses `mod+shift+g` and `mod+alt+g`), `editable: true`, `run: () => Layout.TogglePanel("main")`.
    - `id: "refresh"`, `title: "Git Panel: Refresh current repository"`, `run: () => refreshActiveDirectory()`.
 
 ### 6.2 State & Reactivity (`gui/state.ts`)

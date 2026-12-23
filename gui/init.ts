@@ -724,13 +724,17 @@ export default plugin.defineWindow((ctx) => {
   ctx.AddCommand({
     id: "toggle",
     title: "Git Panel: Toggle panel",
-    bind: "mod+shift+g",
+    // Desktop already uses mod+shift+g and mod+alt+g.
+    bind: "mod+shift+h",
+    // Works while typing in the composer too.
+    editable: true,
     run: () => Layout.TogglePanel("main"),
   })
 
   ctx.AddPanel({
     id: "main",
     title: "Git",
+    description: "PRs and Issues",
     icon: "branch",
     width: 420,
     render: (view, props) => {
