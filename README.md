@@ -1,24 +1,24 @@
 # opencode-git-panel
 
-> **Status: In development** — Currently in early implementation. Features listed below describe the planned v1 design documented in [`docs/TDD.md`](docs/TDD.md).
+An **OpenCode V2 Desktop** side panel for a project's GitHub **pull requests** and **issues**. Read them beside your session, send them to OpenCode as context, comment, and merge.
 
-An **OpenCode V2 Desktop** side-panel plugin for browsing and inspecting a project's **Pull Requests**, **Issues**, **comments**, and **unified diffs**, and sending them to your active OpenCode session as structured context.
+It uses the GitHub CLI (`gh`) you are already logged in to, so there are no tokens to set up.
 
-Built with a **Server + RPC + Desktop GUI** architecture — powered by the GitHub CLI (`gh`) in v1, with GitLab (`glab`) and other Git forges planned.
+## Features
 
-## Planned Features (v1)
+- **Repository detection**: finds the session's repository by itself, including from subfolders and worktrees. On forks it follows `gh repo set-default`, or `upstream`.
+- **Pull requests**: filter by Open, Closed, Merged or All. See the description, checks, labels, review decision, comments and the unified diff.
+- **Issues**: filter by Open, Closed or All. See the description, labels, assignees and comments.
+- **Search**: finds pull requests and issues of any age, and understands GitHub's search terms such as `author:` and `label:`.
+- **Review or Investigate in OpenCode**: attaches the pull request or issue to the composer as a note marked as untrusted content, with a suggested prompt. Nothing is sent until you send it.
+- **Comments**: add comments, and edit or delete your own.
+- **Merge**: merge with any method the repository allows, after a confirmation.
 
-- **Automatic repository detection**: Detects the active session's Git repository automatically (respecting `gh repo set-default` / `upstream` on forks, including subfolders and worktrees).
-- **Pull Requests**:
-  - Fast PR listing (`Open`, `Closed`, `Merged`, `All`) with search and overall CI rollup indicator.
-  - Inspect metadata, labels, review decision, detailed CI check counts, Markdown description, and conversation & inline code review comments.
-  - Built-in OpenCode Desktop unified diff viewer (`Diff.FromPatch` → `ui.diffView`).
-- **Issues**:
-  - List and filter Issues (`Open`, `Closed`, `All`) with search, plus clean handling when Issues are disabled on a repo.
-  - Inspect metadata, labels, assignees, Markdown description, and comments.
-- **Send to OpenCode**:
-  - Attach any PR or Issue into the active session composer as an explicitly quoted untrusted context note (`Composer.AttachNote`) — never auto-sent.
-- **Zero token setup**: Uses your existing local `gh` authentication (`gh auth login` / `gh auth switch`).
+### Good to know
+
+- The lists and search show the newest 20 matches.
+- Very large diffs are cut to what OpenCode Desktop can show. The panel says how many files are left out.
+- Review summaries and comments on lines of code can be read, but not written, edited or replied to.
 
 ## Requirements
 
@@ -67,8 +67,8 @@ bun test                # Run unit tests
 
 ## Roadmap
 
-- **v1**: GitHub PRs, Issues, Comments, Native Unified Diffs, sending them to OpenCode, adding comments, and merging PRs
-- **v2+**: Comments on diff lines sent to OpenCode, split diff mode, fork repo switcher, GitLab (`glab`) provider, more write actions (review, inline replies, create issue, checkout PR branch), and optional OpenCode agent tools
+- **v1** (done): everything listed under Features
+- **v2+**: Comments on diff lines sent to OpenCode, split diff mode, fork repo switcher, GitLab (`glab`) provider, more write actions (review, inline replies, close and reopen, draft and ready for review, create issue, checkout PR branch), and optional OpenCode agent tools
 
 ## License
 
