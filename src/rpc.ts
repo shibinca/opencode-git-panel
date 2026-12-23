@@ -62,6 +62,39 @@ export const GitPanelRpc = Rpc.define({
       },
       errors,
     },
+    /** Returns `IssueList`. */
+    listIssues: {
+      input: {
+        type: "object",
+        properties: {
+          state: { type: "string", enum: ["open", "closed", "all"] },
+          force: { type: "boolean" },
+        },
+        required: ["state"],
+        additionalProperties: false,
+      },
+      output: {
+        type: "object",
+        properties: { repo: { type: "object" }, items: { type: "array" }, hasMore: { type: "boolean" } },
+        required: ["repo", "items", "hasMore"],
+      },
+      errors,
+    },
+    /** Returns `{ detail: IssueDetail }`. */
+    getIssue: {
+      input: {
+        type: "object",
+        properties: { number: { type: "integer", minimum: 1 } },
+        required: ["number"],
+        additionalProperties: false,
+      },
+      output: {
+        type: "object",
+        properties: { detail: { type: "object" } },
+        required: ["detail"],
+      },
+      errors,
+    },
   },
   events: {},
 })

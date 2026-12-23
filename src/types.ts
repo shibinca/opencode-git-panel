@@ -90,4 +90,36 @@ export interface PullRequestList {
   hasMore: boolean
 }
 
+export type IssueFilter = "open" | "closed" | "all"
+
+interface IssueBase {
+  number: number
+  title: string
+  state: "OPEN" | "CLOSED"
+  url: string
+  author: string
+  labels: string[]
+  createdAt: string
+  updatedAt: string
+}
+
+export interface IssueSummary extends IssueBase {
+  commentCount: number
+}
+
+export interface IssueDetail extends IssueBase {
+  body: string
+  assignees: string[]
+  /** Oldest first. */
+  comments: Comment[]
+}
+
+export interface IssueList {
+  repo: RepoInfo
+  /** The newest issues. Always empty when `repo.issuesEnabled` is false. */
+  items: IssueSummary[]
+  /** There are older ones that are not in `items`. */
+  hasMore: boolean
+}
+
 export type ErrorCode = "not_a_git_repo" | "cli_not_found" | "not_authenticated" | "not_found" | "command_failed"

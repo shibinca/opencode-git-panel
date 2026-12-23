@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { tmpdir } from "node:os"
 import { classifyError } from "../src/providers/exec"
-import { getRepoInfo, limitDiff, parsePullRequest, parsePullRequestList, parseRepoView, summarizeChecks } from "../src/providers/github"
+import { getRepoInfo, limitDiff, parseIssue, parseIssueList, parsePullRequest, parsePullRequestList, parseRepoView, summarizeChecks } from "../src/providers/github"
 
 // Captured from gh 2.87.2 and git 2.53.0.
 const REPO_VIEW =
@@ -111,6 +111,45 @@ describe("pull requests", () => {
   })
 })
 
+describe("issues", () => {
+  const base = {
+    number: 9,
+    title: "Widgets are square",
+    state: "OPEN" as const,
+    url: "https://github.com/acme/widgets/issues/9",
+    createdAt: "2026-01-01T00:00:00Z",
+    updatedAt: "2026-01-02T00:00:00Z",
+  }
+
+  test("parses a list row", () => {
+    const node = { ...base, author: null, comments: { totalCount: 2 }, labels: { nodes: [{ name: "bug" }] } }
+    const json = JSON.stringify({ data: { repository: { issues: { pageInfo: { hasNextPage: false }, nodes: [node] } } } })
+    expect(parseIssueList(json)).toEqual({
+      items: [{ ...base, author: "ghost", labels: ["bug"], commentCount: 2 }],
+      hasMore: false,
+    })
+  })
+
+  test("parses details", () => {
+    const json = JSON.stringify({
+      ...base,
+      author: { login: "octocat" },
+      labels: [{ name: "bug" }],
+      body: "They should be round.",
+      assignees: [{ login: "hubot" }],
+      comments: [{ author: { login: "hubot" }, body: "On it", createdAt: "2026-01-02T00:00:00Z", isMinimized: false }],
+    })
+    expect(parseIssue(json)).toEqual({
+      ...base,
+      author: "octocat",
+      labels: ["bug"],
+      body: "They should be round.",
+      assignees: ["hubot"],
+      comments: [{ kind: "comment", author: "hubot", body: "On it", createdAt: "2026-01-02T00:00:00Z" }],
+    })
+  })
+})
+
 describe("limitDiff", () => {
   const file = (name: string, lines = 1) =>
     `diff --git a/${name} b/${name}\n--- a/${name}\n+++ b/${name}\n@@ -0,0 +1,${lines} @@\n${"+x\n".repeat(lines)}`
@@ -134,6 +173,9 @@ describe("limitDiff", () => {
 
 describe("errors", () => {
   test("classifies real command output", () => {
+    expect(
+      classifyError("GraphQL: Could not resolve to an issue or pull request with the number of 9999. (repository.issue)").code,
+    ).toBe("not_found")
     expect(
       classifyError("GraphQL: Could not resolve to a PullRequest with the number of 9999. (repository.pullRequest)").code,
     ).toBe("not_found")

@@ -1,15 +1,35 @@
 import ui from "@opencode/ui"
-import type { CheckState, Comment, PullRequestDetail, PullRequestFilter, PullRequestSummary, RepoInfo } from "../src/types"
+import type {
+  CheckState,
+  Comment,
+  IssueDetail,
+  IssueFilter,
+  IssueSummary,
+  PullRequestDetail,
+  PullRequestFilter,
+  PullRequestSummary,
+  RepoInfo,
+} from "../src/types"
 import { commentContext, relativeTime } from "./format"
 
-export type DetailTab = "overview" | "comments" | "diff"
+export type Section = "pull-requests" | "issues"
+export type IssueTab = "overview" | "comments"
+export type DetailTab = IssueTab | "diff"
 
 const MAX_ROW_LABELS = 3
 
-const FILTERS: { id: PullRequestFilter; label: string }[] = [
+type Filter<T> = { id: T; label: string }
+
+export const PULL_REQUEST_FILTERS: Filter<PullRequestFilter>[] = [
   { id: "open", label: "Open" },
   { id: "closed", label: "Closed" },
   { id: "merged", label: "Merged" },
+  { id: "all", label: "All" },
+]
+
+export const ISSUE_FILTERS: Filter<IssueFilter>[] = [
+  { id: "open", label: "Open" },
+  { id: "closed", label: "Closed" },
   { id: "all", label: "All" },
 ]
 
@@ -45,21 +65,40 @@ export function header(
   ])
 }
 
-export function filterBar(view: View, value: PullRequestFilter, onChange: (filter: PullRequestFilter) => void): UiNode {
+export function sectionTabs(view: View, value: Section, onChange: (section: Section) => void): UiNode {
+  return ui.row({ w: "full", px: 16, pb: 8 }, [
+    ui.tabs({
+      value,
+      variant: "underline",
+      items: [
+        { id: "pull-requests", label: "Pull Requests" },
+        { id: "issues", label: "Issues" },
+      ],
+      onChange: view.Handler((event) => onChange(event.value as Section)),
+    }),
+  ])
+}
+
+export function filterBar<T extends string>(
+  view: View,
+  filters: Filter<T>[],
+  value: T,
+  onChange: (filter: T) => void,
+): UiNode {
   return ui.row({ w: "full", px: 16, pb: 8 }, [
     ui.segmented({
-      items: FILTERS,
+      items: filters,
       value,
       showLabels: true,
       onChange: view.Handler((event) => {
-        const next = FILTERS.find((filter) => filter.id === event.value)
+        const next = filters.find((filter) => filter.id === event.value)
         if (next) onChange(next.id)
       }),
     }),
   ])
 }
 
-function stateBadge(pr: { state: string; isDraft: boolean }): UiNode {
+function stateBadge(pr: { state: string; isDraft?: boolean }): UiNode {
   if (pr.state === "MERGED") return ui.badge({ text: "Merged", variant: "accent" })
   if (pr.state === "CLOSED") return ui.badge({ text: "Closed", variant: "danger" })
   if (pr.isDraft) return ui.badge({ text: "Draft", variant: "neutral" })
@@ -79,8 +118,15 @@ function checksBadge(state: CheckState): UiNode | null {
   return null
 }
 
-function pullRequestRow(view: View, pr: PullRequestSummary, onSelect: (number: number) => void): UiNode {
-  const extraLabels = pr.labels.length - MAX_ROW_LABELS
+/** A list row: title, badges with the first labels, then small lines of text. */
+function itemRow(
+  view: View,
+  item: { number: number; title: string; labels: string[] },
+  badges: (UiNode | null)[],
+  lines: string[],
+  onSelect: (number: number) => void,
+): UiNode {
+  const extraLabels = item.labels.length - MAX_ROW_LABELS
   return ui.col(
     {
       w: "full",
@@ -90,24 +136,41 @@ function pullRequestRow(view: View, pr: PullRequestSummary, onSelect: (number: n
       hover: "surface-hover",
       focusable: true,
       role: "button",
-      label: `#${pr.number} ${pr.title}`,
-      onPress: view.Handler(() => onSelect(pr.number)),
+      label: `#${item.number} ${item.title}`,
+      onPress: view.Handler(() => onSelect(item.number)),
     },
     [
-      ui.text(`#${pr.number} ${pr.title}`, { w: "full", color: "text-strong", truncate: true }),
+      ui.text(`#${item.number} ${item.title}`, { w: "full", color: "text-strong", truncate: true }),
       ui.row({ w: "full", gap: 4, wrap: true }, [
-        stateBadge(pr),
-        reviewBadge(pr.reviewDecision),
-        checksBadge(pr.checkState),
-        ...pr.labels.slice(0, MAX_ROW_LABELS).map((label) => ui.badge({ text: label, variant: "subtle" })),
+        ...badges,
+        ...item.labels.slice(0, MAX_ROW_LABELS).map((label) => ui.badge({ text: label, variant: "subtle" })),
         extraLabels > 0 ? ui.badge({ text: `+${extraLabels}`, variant: "subtle" }) : null,
       ]),
-      ui.text(`@${pr.author} · ${pr.headRefName} → ${pr.baseRefName}`, { w: "full", size: 12, color: "text-weak", truncate: true }),
-      ui.text(
-        `+${pr.additions} -${pr.deletions} · ${pr.commentCount} comments · updated ${relativeTime(pr.updatedAt, Date.now())}`,
-        { w: "full", size: 12, color: "text-weaker", truncate: true },
-      ),
+      ...lines.map((line) => ui.text(line, { w: "full", size: 12, color: "text-weak", truncate: true })),
     ],
+  )
+}
+
+function pullRequestRow(view: View, pr: PullRequestSummary, onSelect: (number: number) => void): UiNode {
+  return itemRow(
+    view,
+    pr,
+    [stateBadge(pr), reviewBadge(pr.reviewDecision), checksBadge(pr.checkState)],
+    [
+      `@${pr.author} · ${pr.headRefName} → ${pr.baseRefName}`,
+      `+${pr.additions} -${pr.deletions} · ${pr.commentCount} comments · updated ${relativeTime(pr.updatedAt, Date.now())}`,
+    ],
+    onSelect,
+  )
+}
+
+function issueRow(view: View, issue: IssueSummary, onSelect: (number: number) => void): UiNode {
+  return itemRow(
+    view,
+    issue,
+    [stateBadge(issue)],
+    [`@${issue.author} · ${issue.commentCount} comments · updated ${relativeTime(issue.updatedAt, Date.now())}`],
+    onSelect,
   )
 }
 
@@ -130,46 +193,114 @@ export function pullRequestList(
   })
 }
 
-/** The part of a pull request that stays above its tabs. */
-export function pullRequestHeader(
+export function issueList(
   view: View,
-  pr: PullRequestDetail,
-  props: { tab: DetailTab; onTab: (tab: DetailTab) => void; onAttach: () => void; onReview: () => void; onOpen: (url: string) => void },
+  props: { items: IssueSummary[]; filter: IssueFilter; version: number; onSelect: (number: number) => void },
+): UiNode {
+  const { items, filter } = props
+  if (!items.length) return message(filter === "all" ? "No issues." : `No ${filter} issues.`)
+  return ui.virtualList({
+    key: `issues-${filter}`,
+    w: "full",
+    grow: 1,
+    minH: 0,
+    count: items.length,
+    estimatedRowHeight: 80,
+    version: props.version,
+    rowKey: (index) => String(items[index].number),
+    renderRow: (index) => issueRow(view, items[index], props.onSelect),
+  })
+}
+
+type HeaderProps<T> = {
+  tab: T
+  onTab: (tab: T) => void
+  onAttach: () => void
+  /** Attaches the item and adds a prompt. */
+  onAsk: () => void
+  onOpen: (url: string) => void
+}
+
+/** The part of a pull request or issue that stays above its tabs. */
+function detailHeader<T extends DetailTab>(
+  view: View,
+  item: { number: number; title: string; url: string; labels: string[] },
+  content: { badges: (UiNode | null)[]; info: string; askLabel: string; tabs: UiTabItem[] },
+  props: HeaderProps<T>,
 ): UiNode {
   return ui.col({ w: "full", px: 16, pb: 8, gap: 10 }, [
-    ui.text(`#${pr.number} ${pr.title}`, { w: "full", size: 16, weight: "semibold", color: "text-strong", wrap: true, selectable: true }),
+    ui.text(`#${item.number} ${item.title}`, { w: "full", size: 16, weight: "semibold", color: "text-strong", wrap: true, selectable: true }),
     ui.row({ w: "full", gap: 4, wrap: true }, [
-      stateBadge(pr),
-      reviewBadge(pr.reviewDecision),
-      pr.mergeable === "CONFLICTING" ? ui.badge({ text: "Conflicts", variant: "danger" }) : null,
-      ...pr.labels.map((label) => ui.badge({ text: label, variant: "subtle" })),
+      ...content.badges,
+      ...item.labels.map((label) => ui.badge({ text: label, variant: "subtle" })),
     ]),
-    ui.text(`@${pr.author} · ${pr.headRefName} → ${pr.baseRefName} · updated ${relativeTime(pr.updatedAt, Date.now())}`, {
-      w: "full",
-      size: 12,
-      color: "text-weak",
-      wrap: true,
-    }),
+    ui.text(content.info, { w: "full", size: 12, color: "text-weak", wrap: true }),
     ui.row({ w: "full", gap: 8, wrap: true }, [
       ui.button({ text: "Send to OpenCode", variant: "primary", size: "small", onPress: view.Handler(props.onAttach) }),
-      ui.button({ text: "Ask to Review", size: "small", onPress: view.Handler(props.onReview) }),
-      ui.button({ text: "Open in Browser", size: "small", variant: "ghost", onPress: view.Handler(() => props.onOpen(pr.url)) }),
+      ui.button({ text: content.askLabel, size: "small", onPress: view.Handler(props.onAsk) }),
+      ui.button({ text: "Open in Browser", size: "small", variant: "ghost", onPress: view.Handler(() => props.onOpen(item.url)) }),
     ]),
     ui.tabs({
       value: props.tab,
       variant: "underline",
-      items: [
-        { id: "overview", label: "Overview" },
-        { id: "comments", label: "Comments", badge: String(pr.comments.length) },
-        { id: "diff", label: "Diff", badge: String(pr.changedFiles) },
-      ],
-      onChange: view.Handler((event) => props.onTab(event.value as DetailTab)),
+      items: content.tabs,
+      onChange: view.Handler((event) => props.onTab(event.value as T)),
     }),
   ])
 }
 
+export function pullRequestHeader(view: View, pr: PullRequestDetail, props: HeaderProps<DetailTab>): UiNode {
+  return detailHeader(
+    view,
+    pr,
+    {
+      badges: [
+        stateBadge(pr),
+        reviewBadge(pr.reviewDecision),
+        pr.mergeable === "CONFLICTING" ? ui.badge({ text: "Conflicts", variant: "danger" }) : null,
+      ],
+      info: `@${pr.author} · ${pr.headRefName} → ${pr.baseRefName} · updated ${relativeTime(pr.updatedAt, Date.now())}`,
+      askLabel: "Ask to Review",
+      tabs: [
+        { id: "overview", label: "Overview" },
+        { id: "comments", label: "Comments", badge: String(pr.comments.length) },
+        { id: "diff", label: "Diff", badge: String(pr.changedFiles) },
+      ],
+    },
+    props,
+  )
+}
+
+export function issueHeader(view: View, issue: IssueDetail, props: HeaderProps<IssueTab>): UiNode {
+  const assignees = issue.assignees.map((login) => `@${login}`).join(", ") || "nobody"
+  return detailHeader(
+    view,
+    issue,
+    {
+      badges: [stateBadge(issue)],
+      info: `@${issue.author} · assigned to ${assignees} · updated ${relativeTime(issue.updatedAt, Date.now())}`,
+      askLabel: "Investigate / Fix",
+      tabs: [
+        { id: "overview", label: "Overview" },
+        { id: "comments", label: "Comments", badge: String(issue.comments.length) },
+      ],
+    },
+    props,
+  )
+}
+
 function markdown(view: View, source: string, onOpen: (url: string) => void): UiNode {
   return ui.markdown({ source, w: "full", selectable: true, onLink: view.Handler((event) => onOpen(event.href ?? "")) })
+}
+
+function description(view: View, body: string, onOpen: (url: string) => void): UiNode {
+  return body.trim() ? markdown(view, body, onOpen) : ui.text("No description.", { color: "text-weak" })
+}
+
+export function issueOverviewTab(view: View, issue: IssueDetail, onOpen: (url: string) => void): UiNode {
+  return ui.col({ key: "overview", w: "full", grow: 1, minH: 0, px: 16, py: 8, scrollY: true }, [
+    description(view, issue.body, onOpen),
+  ])
 }
 
 export function overviewTab(view: View, pr: PullRequestDetail, onOpen: (url: string) => void): UiNode {
@@ -182,7 +313,7 @@ export function overviewTab(view: View, pr: PullRequestDetail, onOpen: (url: str
         : `Checks: ${checks.passed} passed, ${checks.failed} failed, ${checks.pending} running`,
       { size: 12, color: "text-weak" },
     ),
-    pr.body.trim() ? markdown(view, pr.body, onOpen) : ui.text("No description.", { color: "text-weak" }),
+    description(view, pr.body, onOpen),
     ui.divider(),
     ui.text(`${pr.changedFiles} changed files · +${pr.additions} -${pr.deletions}`, { weight: "semibold" }),
     ...pr.files.map((file) =>

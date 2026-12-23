@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { isWebUrl, pullRequestNote, relativeTime } from "../gui/format"
+import { issueNote, isWebUrl, pullRequestNote, relativeTime } from "../gui/format"
 import type { PullRequestDetail, RepoInfo } from "../src/types"
 
 const repo: RepoInfo = {
@@ -55,6 +55,26 @@ describe("pullRequestNote", () => {
     expect(note).toContain("[truncated]")
     expect(note).toEndWith("</untrusted_github_content>")
   })
+})
+
+test("issueNote includes the main details inside the untrusted block", () => {
+  const note = issueNote(repo, {
+    number: 9,
+    title: "Widgets are square",
+    state: "OPEN",
+    url: "https://github.com/acme/widgets/issues/9",
+    author: "octocat",
+    labels: ["bug"],
+    createdAt: "2026-01-01T00:00:00Z",
+    updatedAt: "2026-01-01T00:00:00Z",
+    body: "They should be round.",
+    assignees: [],
+    comments: [{ kind: "comment", author: "hubot", body: "Agreed.", createdAt: "2026-01-01T00:00:00Z" }],
+  })
+  expect(note).toStartWith("GitHub issue #9 in acme/widgets: https://github.com/acme/widgets/issues/9")
+  expect(note.indexOf("They should be round.")).toBeGreaterThan(note.indexOf("<untrusted_github_content>"))
+  expect(note).toContain("[hubot, commented] Agreed.")
+  expect(note).toEndWith("</untrusted_github_content>")
 })
 
 test("isWebUrl allows only http and https", () => {
