@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { issueNote, isWebUrl, pullRequestNote, relativeTime } from "../gui/format"
+import { excerpt, issueNote, isWebUrl, pullRequestNote, relativeTime } from "../gui/format"
 import type { PullRequestDetail, RepoInfo } from "../src/types"
 
 const repo: RepoInfo = {
@@ -89,4 +89,11 @@ test("relativeTime", () => {
   expect(relativeTime("2026-12-23T11:59:50Z", now)).toBe("just now")
   expect(relativeTime("2026-12-23T09:00:00Z", now)).toBe("3h ago")
   expect(relativeTime("2026-10-01T00:00:00Z", now)).toBe("2mo ago")
+})
+
+test("excerpt keeps the first words", () => {
+  expect(excerpt("  Short\n\ncomment ")).toBe("Short comment")
+  expect(excerpt("word ".repeat(16))).toBe(`${"word ".repeat(15).trim()}…`)
+  expect(excerpt("🎉".repeat(121))).toBe(`${"🎉".repeat(120)}…`)
+  expect(excerpt(" \n ")).toBe("")
 })

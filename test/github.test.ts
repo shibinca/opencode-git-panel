@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { tmpdir } from "node:os"
-import { classifyError } from "../src/providers/exec"
+import { classifyError, run } from "../src/providers/exec"
 import { getRepoInfo, limitDiff, parseIssue, parseIssueList, parsePullRequest, parsePullRequestList, parseRepoView, summarizeChecks } from "../src/providers/github"
 
 // Captured from gh 2.87.2 and git 2.53.0.
@@ -10,6 +10,11 @@ const NOT_LOGGED_IN =
   "To get started with GitHub CLI, please run:  gh auth login\nAlternatively, populate the GH_TOKEN environment variable with a GitHub API authentication token."
 const NOT_A_REPO = "fatal: not a git repository (or any of the parent directories): .git"
 const OFFLINE = "error connecting to example.invalid\ncheck your internet connection or https://githubstatus.com"
+
+test("run passes stdin through unchanged", async () => {
+  const text = 'Line "one" $HOME\n\n`two` é 🎉'
+  expect(await run("git", ["stripspace"], tmpdir(), text)).toBe(`${text}\n`)
+})
 
 describe("parseRepoView", () => {
   test("normalizes gh output", () => {
@@ -137,7 +142,23 @@ describe("issues", () => {
       labels: [{ name: "bug" }],
       body: "They should be round.",
       assignees: [{ login: "hubot" }],
-      comments: [{ author: { login: "hubot" }, body: "On it", createdAt: "2026-01-02T00:00:00Z", isMinimized: false }],
+      comments: [
+        {
+          author: { login: "hubot" },
+          body: "On it",
+          createdAt: "2026-01-02T00:00:00Z",
+          url: `${base.url}#issuecomment-8004269043`,
+          viewerDidAuthor: true,
+        },
+        {
+          author: { login: "octocat" },
+          body: "Thanks",
+          createdAt: "2026-01-03T00:00:00Z",
+          url: `${base.url}#issuecomment-8004269044`,
+          viewerDidAuthor: false,
+        },
+        { author: { login: "hubot" }, body: "No URL", createdAt: "2026-01-04T00:00:00Z", viewerDidAuthor: true },
+      ],
     })
     expect(parseIssue(json)).toEqual({
       ...base,
@@ -145,7 +166,11 @@ describe("issues", () => {
       labels: ["bug"],
       body: "They should be round.",
       assignees: ["hubot"],
-      comments: [{ kind: "comment", author: "hubot", body: "On it", createdAt: "2026-01-02T00:00:00Z" }],
+      comments: [
+        { kind: "comment", author: "hubot", body: "On it", createdAt: "2026-01-02T00:00:00Z", ownId: 8004269043 },
+        { kind: "comment", author: "octocat", body: "Thanks", createdAt: "2026-01-03T00:00:00Z" },
+        { kind: "comment", author: "hubot", body: "No URL", createdAt: "2026-01-04T00:00:00Z" },
+      ],
     })
   })
 })

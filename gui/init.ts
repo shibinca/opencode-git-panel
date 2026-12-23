@@ -10,22 +10,21 @@ import type {
   PullRequestList,
   RepoInfo,
 } from "../src/types"
-import { issueNote, isWebUrl, pullRequestNote } from "./format"
-import type { DetailTab, IssueTab, Section } from "./views"
+import { excerpt, issueNote, isWebUrl, pullRequestNote } from "./format"
+import type { DetailTab, Section } from "./views"
 import {
   ISSUE_FILTERS,
   PULL_REQUEST_FILTERS,
-  commentsTab,
+  conversation,
   diffTab,
   filterBar,
   header,
   issueHeader,
   issueList,
-  issueOverviewTab,
   message,
-  overviewTab,
   pullRequestHeader,
   pullRequestList,
+  pullRequestSummary,
   sectionTabs,
 } from "./views"
 
@@ -37,9 +36,15 @@ type Selected = {
   detail: Load<PullRequestDetail>
   /** Loaded when the Diff tab is first opened. */
   diff?: Load<{ document: DiffDocument; omittedFiles: number }>
+  /** Set for a moment to scroll down to the comment box. */
+  showComments?: boolean
+  /** The user's comment that is open in the comment box. Without one, the box holds a new comment. */
+  editing?: number
+  /** Counts fetches of the detail, so an older one can't replace a newer one. */
+  fetches?: number
 }
 
-type SelectedIssue = { number: number; tab: IssueTab; detail: Load<IssueDetail> }
+type SelectedIssue = Pick<Selected, "number" | "showComments" | "editing" | "fetches"> & { detail: Load<IssueDetail> }
 
 type DirectoryState = {
   /** Kept while the list reloads, so the header stays in place. */
@@ -71,12 +76,20 @@ export default plugin.defineWindow((ctx) => {
   const Composer = ctx.GetService("Composer")
   const System = ctx.GetService("System")
   const Toast = ctx.GetService("Toast")
+  const Dialog = ctx.GetService("Dialog")
   const Diff = ctx.GetService("Diff")
 
   const changed = ctx.CreateSignal()
   const states = new Map<string, DirectoryState>()
   /** Every prompt line the panel has added to a composer. */
   const suggestedPrompts = new Set<string>()
+
+  /** The comment box. It holds one draft at a time; `drafts` keeps the others. */
+  const commentEditor = ctx.CreateEditor()
+  const drafts = new Map<string, string>()
+  let activeDraft = ""
+  /** Drafts and comments with a change on its way to GitHub. */
+  const posting = new Set<string>()
 
   async function call<T>(directory: string, method: string, input: object): Promise<Load<T>> {
     const send = () =>
@@ -134,17 +147,33 @@ export default plugin.defineWindow((ctx) => {
     })
   }
 
-  function loadDetail(directory: string, state: DirectoryState, number: number, tab: DetailTab = "overview") {
+  /** Fetches an item's detail. When a reload fails, what is already on screen stays. */
+  async function fetchInto<T>(
+    directory: string,
+    method: string,
+    selected: { number: number; detail: Load<T>; fetches?: number },
+    isOpen: () => boolean,
+  ) {
+    const fetch = (selected.fetches ?? 0) + 1
+    selected.fetches = fetch
+    const result = await call<{ detail: T }>(directory, method, { number: selected.number })
+    if (!isOpen() || selected.fetches !== fetch) return
+    if (result.tag === "ready") selected.detail = { tag: "ready", value: result.value.detail }
+    else if (selected.detail.tag !== "ready") selected.detail = result
+    else Toast.Error("Your change was saved, but the page could not reload", "Click Refresh to see it.")
+    changed.Fire()
+  }
+
+  async function fetchDetail(directory: string, state: DirectoryState, selected: Selected) {
+    await fetchInto<PullRequestDetail>(directory, "getPullRequest", selected, () => state.selected === selected)
+  }
+
+  function loadDetail(directory: string, state: DirectoryState, number: number, tab: DetailTab = "conversation") {
     closeDetail(state)
     const selected: Selected = { number, tab, detail: { tag: "loading" } }
     state.selected = selected
     if (tab === "diff") loadDiff(directory, state, selected)
-    task.spawn(async () => {
-      const result = await call<{ detail: PullRequestDetail }>(directory, "getPullRequest", { number })
-      if (state.selected !== selected) return
-      selected.detail = result.tag === "ready" ? { tag: "ready", value: result.value.detail } : result
-      changed.Fire()
-    })
+    task.spawn(() => fetchDetail(directory, state, selected))
   }
 
   function loadIssues(directory: string, state: DirectoryState, force = false) {
@@ -159,15 +188,14 @@ export default plugin.defineWindow((ctx) => {
     })
   }
 
-  function loadIssue(directory: string, state: DirectoryState, number: number, tab: IssueTab = "overview") {
-    const selected: SelectedIssue = { number, tab, detail: { tag: "loading" } }
+  async function fetchIssue(directory: string, state: DirectoryState, selected: SelectedIssue) {
+    await fetchInto<IssueDetail>(directory, "getIssue", selected, () => state.selectedIssue === selected)
+  }
+
+  function loadIssue(directory: string, state: DirectoryState, number: number) {
+    const selected: SelectedIssue = { number, detail: { tag: "loading" } }
     state.selectedIssue = selected
-    task.spawn(async () => {
-      const result = await call<{ detail: IssueDetail }>(directory, "getIssue", { number })
-      if (state.selectedIssue !== selected) return
-      selected.detail = result.tag === "ready" ? { tag: "ready", value: result.value.detail } : result
-      changed.Fire()
-    })
+    task.spawn(() => fetchIssue(directory, state, selected))
   }
 
   function open(directory: string): DirectoryState {
@@ -189,7 +217,7 @@ export default plugin.defineWindow((ctx) => {
       if (state.list.tag === "error") loadList(directory, state)
       if (state.issues?.tag === "error") loadIssues(directory, state)
       const { selected, selectedIssue } = state
-      if (selectedIssue?.detail.tag === "error") loadIssue(directory, state, selectedIssue.number, selectedIssue.tab)
+      if (selectedIssue?.detail.tag === "error") loadIssue(directory, state, selectedIssue.number)
       if (selected?.detail.tag === "error" || selected?.diff?.tag === "error")
         loadDetail(directory, state, selected.number, selected.tab)
     })
@@ -228,6 +256,150 @@ export default plugin.defineWindow((ctx) => {
       { title: `Issue #${issue.number}: ${issue.title}`, text: issueNote(repo, issue), href: issue.url },
       `Investigate issue #${issue.number}, find the likely cause and suggest a fix.`,
     )
+  }
+
+  /** Each item has a draft for a new comment, and one for every comment being edited. */
+  function draftKey(directory: string, number: number, editing?: number): string {
+    // Pull requests and issues never share a number.
+    return editing ? `${directory}#${number}/${editing}` : `${directory}#${number}`
+  }
+
+  /** Puts a draft in the comment box and keeps the previous one. */
+  function showDraft(key: string) {
+    if (activeDraft === key) return
+    drafts.set(activeDraft, commentEditor.Text())
+    activeDraft = key
+    commentEditor.SetText(drafts.get(key) ?? "")
+  }
+
+  /** Ends an edit, if that comment is still open in the box, and brings back the new comment's draft. */
+  function closeEdit(directory: string, selected: Selected | SelectedIssue, id: number) {
+    const key = draftKey(directory, selected.number, id)
+    if (selected.editing === id) selected.editing = undefined
+    if (activeDraft === key) showDraft(draftKey(directory, selected.number))
+    drafts.delete(key)
+  }
+
+  /** Reloads the open item in place, so the page doesn't jump back to the top. */
+  async function reload(directory: string, state: DirectoryState, number: number) {
+    const { selectedIssue, selected } = state
+    if (selectedIssue?.number === number) await fetchIssue(directory, state, selectedIssue)
+    else if (selected?.number === number) await fetchDetail(directory, state, selected)
+  }
+
+  /** Runs one change to a comment. A failed change may still have reached GitHub, so it is never retried. */
+  async function changeComment(
+    directory: string,
+    state: DirectoryState,
+    change: { number: number; key: string; method: string; input: object; failure: string; onDone: () => void },
+  ) {
+    posting.add(change.key)
+    changed.Fire()
+    const result = await call<object>(directory, change.method, change.input)
+    if (result.tag === "ready") {
+      await reload(directory, state, change.number)
+      change.onDone()
+    } else if (result.tag === "error") {
+      Toast.Error(change.failure, `${result.message} Refresh before trying again, in case it went through.`)
+    }
+    posting.delete(change.key)
+    changed.Fire()
+  }
+
+  function submitComment(directory: string, state: DirectoryState, selected: Selected | SelectedIssue) {
+    const { number, editing } = selected
+    const key = draftKey(directory, number, editing)
+    // Leading spaces matter in Markdown: four of them start a code block.
+    const body = commentEditor.Text().trimEnd()
+    if (!body || posting.has(key)) return
+    task.spawn(() =>
+      changeComment(directory, state, {
+        number,
+        key,
+        method: editing ? "updateComment" : "addComment",
+        input: editing ? { id: editing, body } : { number, body },
+        failure: editing ? "Could not save the comment" : "Could not post the comment",
+        onDone: () => {
+          if (editing) return closeEdit(directory, selected, editing)
+          drafts.delete(key)
+          if (activeDraft === key) commentEditor.SetText("")
+        },
+      }),
+    )
+  }
+
+  async function deleteComment(
+    directory: string,
+    state: DirectoryState,
+    selected: Selected | SelectedIssue,
+    id: number,
+    body: string,
+  ) {
+    const preview = excerpt(body)
+    const confirmed = await Dialog.ConfirmAsync({
+      title: "Delete this comment?",
+      body: `${preview ? `“${preview}”\n\n` : ""}This can't be undone.`,
+      confirmLabel: "Delete",
+      destructive: true,
+    })
+    const key = draftKey(directory, selected.number, id)
+    if (!confirmed || posting.has(key)) return
+    await changeComment(directory, state, {
+      number: selected.number,
+      key,
+      method: "deleteComment",
+      input: { id },
+      failure: "Could not delete the comment",
+      onDone: () => closeEdit(directory, selected, id),
+    })
+  }
+
+  async function scrollToCommentBox(selected: Selected | SelectedIssue) {
+    selected.showComments = true
+    changed.Fire()
+    // The list scrolls when this changes, so reset it for the next click.
+    await task.wait(0.2)
+    selected.showComments = false
+    changed.Fire()
+  }
+
+  function conversationView(
+    view: View,
+    directory: string,
+    state: DirectoryState,
+    selected: Selected | SelectedIssue,
+    item: PullRequestDetail | IssueDetail,
+    summary: string[],
+    version: number,
+  ): UiNode {
+    const { number, editing } = selected
+    return conversation(view, item, {
+      summary,
+      version,
+      editor: commentEditor,
+      editing: editing !== undefined,
+      posting: posting.has(draftKey(directory, number, editing)),
+      isBusy: (id) => posting.has(draftKey(directory, number, id)),
+      showComments: selected.showComments ?? false,
+      onShowComments: () => scrollToCommentBox(selected),
+      onSubmit: () => submitComment(directory, state, selected),
+      onCancelEdit: () => {
+        if (selected.editing) closeEdit(directory, selected, selected.editing)
+        changed.Fire()
+      },
+      onEdit: async (id, body) => {
+        const key = draftKey(directory, number, id)
+        // Keep an edit that was already started.
+        if (activeDraft !== key && !drafts.has(key)) drafts.set(key, body)
+        selected.editing = id
+        await scrollToCommentBox(selected)
+        // The user may have moved on while the page scrolled.
+        const isOpen = state.selectedIssue === selected || (state.selected === selected && state.selected.tab === "conversation")
+        if (isOpen && activeDraft === key) commentEditor.Focus()
+      },
+      onDelete: (id, body) => deleteComment(directory, state, selected, id, body),
+      onOpen: openUrl,
+    })
   }
 
   function backButton(view: View, onBack: () => void): UiNode {
@@ -281,7 +453,13 @@ export default plugin.defineWindow((ctx) => {
     ]
   }
 
-  function issueView(view: View, state: DirectoryState, selected: SelectedIssue, version: number): (UiNode | null)[] {
+  function issueView(
+    view: View,
+    directory: string,
+    state: DirectoryState,
+    selected: SelectedIssue,
+    version: number,
+  ): (UiNode | null)[] {
     const { repo } = state
     const { detail } = selected
     return [
@@ -293,17 +471,10 @@ export default plugin.defineWindow((ctx) => {
       ...(detail.tag === "ready" && repo
         ? [
             issueHeader(view, detail.value, {
-              tab: selected.tab,
-              onTab: (tab) => {
-                selected.tab = tab
-                changed.Fire()
-              },
               onAttach: () => attachIssue(repo, detail.value),
               onOpen: openUrl,
             }),
-            selected.tab === "overview"
-              ? issueOverviewTab(view, detail.value, openUrl)
-              : commentsTab(view, detail.value.comments, version, openUrl),
+            conversationView(view, directory, state, selected, detail.value, [], version),
           ]
         : []),
     ]
@@ -335,9 +506,16 @@ export default plugin.defineWindow((ctx) => {
     ]
   }
 
-  function tabView(view: View, selected: Selected, pr: PullRequestDetail, version: number): (UiNode | null)[] {
-    if (selected.tab === "overview") return [overviewTab(view, pr, openUrl)]
-    if (selected.tab === "comments") return [commentsTab(view, pr.comments, version, openUrl)]
+  function tabView(
+    view: View,
+    directory: string,
+    state: DirectoryState,
+    selected: Selected,
+    pr: PullRequestDetail,
+    version: number,
+  ): (UiNode | null)[] {
+    if (selected.tab === "conversation")
+      return [conversationView(view, directory, state, selected, pr, pullRequestSummary(pr), version)]
     const { diff } = selected
     if (diff?.tag === "ready") return diffTab(diff.value.document, diff.value.omittedFiles)
     return [message(diff?.tag === "error" ? diff.message : "Loading diff…")]
@@ -368,14 +546,14 @@ export default plugin.defineWindow((ctx) => {
               onAttach: () => attachPullRequest(repo, detail.value),
               onOpen: openUrl,
             }),
-            ...tabView(view, selected, detail.value, version),
+            ...tabView(view, directory, state, selected, detail.value, version),
           ]
         : []),
     ]
   }
 
   function content(view: View, directory: string, state: DirectoryState, version: number): (UiNode | null)[] {
-    if (state.selectedIssue) return issueView(view, state, state.selectedIssue, version)
+    if (state.selectedIssue) return issueView(view, directory, state, state.selectedIssue, version)
     if (state.selected) return detailView(view, directory, state, state.selected, version)
     if (state.section === "issues") return issuesView(view, directory, state, version)
     return listView(view, directory, state, version)
@@ -389,7 +567,7 @@ export default plugin.defineWindow((ctx) => {
 
   function refresh(directory: string, state: DirectoryState) {
     const { selectedIssue, selected } = state
-    if (selectedIssue) loadIssue(directory, state, selectedIssue.number, selectedIssue.tab)
+    if (selectedIssue) loadIssue(directory, state, selectedIssue.number)
     else if (selected) loadDetail(directory, state, selected.number, selected.tab)
     else if (state.section === "issues") loadIssues(directory, state, true)
     else loadList(directory, state, true)
@@ -412,7 +590,9 @@ export default plugin.defineWindow((ctx) => {
       const { directory } = props
       const version = changed.Version()
       const state = states.get(directory) ?? open(directory)
-      return view.Memo("panel", `${directory}:${version}`, () =>
+      const selected = state.selectedIssue ?? state.selected
+      if (selected) showDraft(draftKey(directory, selected.number, selected.editing))
+      return view.Memo("panel", `${directory}:${version}:${selected ? commentEditor.Version() : ""}`, () =>
         ui.col({ w: "full", h: "full", fill: "bg-base" }, [
           header(view, {
             repo: state.repo,

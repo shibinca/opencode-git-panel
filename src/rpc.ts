@@ -95,6 +95,37 @@ export const GitPanelRpc = Rpc.define({
       },
       errors,
     },
+    /** Comments on a pull request or an issue. */
+    addComment: {
+      input: {
+        type: "object",
+        properties: { number: { type: "integer", minimum: 1 }, body: { type: "string", minLength: 1 } },
+        required: ["number", "body"],
+        additionalProperties: false,
+      },
+      output: noData,
+      errors,
+    },
+    updateComment: {
+      input: {
+        type: "object",
+        properties: { id: { type: "integer", minimum: 1 }, body: { type: "string", minLength: 1 } },
+        required: ["id", "body"],
+        additionalProperties: false,
+      },
+      output: noData,
+      errors,
+    },
+    deleteComment: {
+      input: {
+        type: "object",
+        properties: { id: { type: "integer", minimum: 1 } },
+        required: ["id"],
+        additionalProperties: false,
+      },
+      output: noData,
+      errors,
+    },
   },
   events: {},
 })

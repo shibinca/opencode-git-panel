@@ -97,3 +97,12 @@ export function issueNote(repo: RepoInfo, issue: IssueDetail): string {
   ].join("\n")
   return `GitHub issue #${issue.number} in ${repo.nameWithOwner}: ${issue.url}\n\n${untrusted(content)}`
 }
+
+/** The first words of a text on one line, with "…" if there is more. */
+export function excerpt(text: string): string {
+  const words = text.trim().split(/\s+/)
+  // Also cut by length, as a link or a language without spaces can be one long word.
+  // Spreading keeps emoji whole.
+  const start = [...words.slice(0, 15).join(" ")].slice(0, 120).join("")
+  return start.length < words.join(" ").length ? `${start}…` : start
+}

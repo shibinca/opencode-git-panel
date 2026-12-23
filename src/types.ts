@@ -54,6 +54,8 @@ export interface ChangedFile {
 export interface Comment {
   /** A conversation comment, a submitted review, or a comment on a line of code. */
   kind: "comment" | "review" | "inline"
+  /** Set only on the user's own conversation comments, which they can edit and delete. */
+  ownId?: number
   author: string
   body: string
   createdAt: string

@@ -1,6 +1,6 @@
 # Technical Design Document: `opencode-git-panel`
 
-- **Status**: Slices 1-4 built. Comments, merging, search and account help remain for v1.
+- **Status**: Slices 1-5 built. Merging, search and account help remain for v1.
 - **Target Platform**: OpenCode V2 (`@opencode/plugin` pinned to `2.6.6`, OpenCode Desktop GUI Contract `1.22`)
 - **Location**: `C:\shibin\projects\opencode-git-panel`
 - **Primary Forge (v1)**: GitHub via local `gh` CLI (`2.87+`)
@@ -29,13 +29,13 @@
    - Use neutral naming (`opencode-git-panel`, RPC ID `git-panel`) and keep the RPC contract forge-neutral so GitLab (`glab`) can be added later without renaming the plugin or rewriting the GUI.
 6. **Zero-config authentication (v1)**:
    - Delegate authentication to the user's existing local `gh` CLI login (`gh auth login` / `gh auth switch`). Never store tokens.
-7. **Comment**: Post a comment on a PR or an Issue from its Comments tab (see §6.5).
+7. **Comment**: Post a comment on a PR or an Issue at the end of its conversation (see §6.5).
 8. **Merge**: Merge a PR with any method the repository allows, after a confirmation (see §6.6).
 
 ### 1.2 Non-Goals (Deferred to v2+)
 - **Split diff mode**: v1 ships **unified diff only** (`ui.diffView({ diff, mode: "unified", list: true })`), which fits comfortably in a 420pt side panel without requiring a separate file picker or widening the panel via `isWide`.
 - Fork repo switcher (v1 defaults to `gh repo set-default` / `upstream`).
-- Other write operations on GitHub: replying to a line of code, submitting reviews or approvals, editing or deleting comments, closing or reopening, creating issues, and checking out branches.
+- Other write operations on GitHub: replying to a line of code, submitting reviews or approvals, editing or deleting review summaries and inline comments, closing or reopening, creating issues, and checking out branches.
 - Merge extras: auto-merge, admin override, and editing the commit message.
 - Commenting on diff lines and sending those comments to OpenCode. Desktop's `Comments.Add` can attach a line comment to the composer, but `ui.diffView` offers no way to pick a line in a diff made with `Diff.FromPatch`. Revisit when Desktop adds that, rather than building our own diff view.
 - Cross-repository global inbox across unrelated projects.
@@ -304,6 +304,8 @@ RPC ID: **`"git-panel"`**
 | `listIssues` | `{ state?: "open" \| "closed" \| "all", query?: string, limit?: number, force?: boolean }` | `{ items: IssueSummary[], repo: RepoInfo, issuesDisabled: boolean }` | Defaults: `state: "open"`, `limit: 50`. As built: returns the newest 20 plus `hasMore`, like `listPullRequests`. When Issues are turned off, `items` is empty and the panel reads `repo.issuesEnabled`. |
 | `getIssue` | `{ number: number, force?: boolean }` | `{ detail: IssueDetail }` | Full issue body and comments. |
 | `addComment` *(Slice 5)* | `{ number: number, body: string }` | `{}` | Posts a comment. PRs and Issues share one numbering and one GitHub endpoint, so one method serves both. |
+| `updateComment` *(Slice 5)* | `{ id: number, body: string }` | `{}` | Replaces the text of one of the user's conversation comments. |
+| `deleteComment` *(Slice 5)* | `{ id: number }` | `{}` | Deletes one of the user's conversation comments. |
 | `mergePullRequest` *(Slice 6)* | `{ number: number, method: "merge" \| "squash" \| "rebase", headSha: string }` | `{}` | Merges the PR only if its latest commit is still `headSha`. |
 
 ### 4.3 Declared Typed RPC Errors & GUI Transport Verification
@@ -356,6 +358,7 @@ For `gh api graphql`, pass strings (owner, name, search text) with `-f` and only
 | Issue Detail | `gh issue view <num> -R <repoFlag> --json number,title,body,state,url,author,labels,assignees,comments,createdAt,updatedAt` | Normalized to `IssueDetail`. |
 
 | Add Comment *(Slice 5)* | `gh api --method POST --hostname <host> repos/<owner>/<repo>/issues/<num>/comments -F body=@-` | The text goes through stdin, so its length and special characters are safe on Windows. |
+| Edit or Delete Comment *(Slice 5)* | `gh api --method PATCH\|DELETE --hostname <host> repos/<owner>/<repo>/issues/comments/<id>` | Editing adds `-F body=@-`. The ID comes from the end of the comment's URL, and `viewerDidAuthor` tells whose it is. |
 | Merge PR *(Slice 6)* | `gh pr merge <num> -R <repoFlag> --merge\|--squash\|--rebase --match-head-commit <headSha>` | Never passes `--admin`, `--auto` or `--delete-branch`. The repository's own setting decides whether the branch is deleted. |
 
 For merging, `gh repo view` also reads `viewerPermission`, `viewerDefaultMergeMethod`, `mergeCommitAllowed`, `squashMergeAllowed` and `rebaseMergeAllowed`, and PR details also read `headRefOid` and `mergeStateStatus`.
@@ -426,9 +429,8 @@ Match real captured `gh` stderr strings (saved under `test/fixtures/`):
 - **Top Action Bar**: `← Back`, **Review in OpenCode**, **Open in Browser**
 - **Metadata Header**: `#123 Title`, state/draft/review badges, detailed CI checks summary (`passed/failed/pending`), `head → base`, author, `+add/-del` across `N files`, labels.
 - **Detail Sub-tabs (`ui.tabs`)**:
-  1. **Overview**: PR description rendered via `ui.markdown({ source: detail.body, selectable: true, onLink: handleLink })` + changed files summary list.
-  2. **Comments (`N`)**: Chronological conversation comments, review summaries, and inline code comments (with `path:line` badge), each rendered via `ui.markdown({ source: comment.body, selectable: true, onLink: handleLink })`.
-  3. **Diff (`N files`)**:
+  1. **Conversation**: check counts and changed-file totals, a comment count that scrolls to the comment box, the description, all comments and the comment box, on one page as on GitHub. Chronological conversation comments, review summaries, and inline code comments (with `path:line` badge), each rendered via `ui.markdown({ source: comment.body, selectable: true, onLink: handleLink })`.
+  2. **Diff (`N files`)**:
      - Lazy-loaded on first visit (`getPullRequestDiff`).
      - Truncation banner if `diff.truncated` (showing omitted file count + *Open diff on GitHub* link).
      - Rendered using OpenCode Desktop's native **`ui.diffView({ diff, mode: "unified", list: true })`** (collapsible per-file unified diff with native syntax highlighting and intraline diffing).
@@ -436,9 +438,7 @@ Match real captured `gh` stderr strings (saved under `test/fixtures/`):
 #### D. Issue Detail View
 - **Top Action Bar**: `← Back`, **Investigate in OpenCode**, **Open in Browser**
 - **Metadata Header**: `#45 Title`, state badge, author, assignees, labels, timestamps.
-- **Detail Sub-tabs (`ui.tabs`)**:
-  1. **Overview**: `ui.markdown({ source: detail.body, selectable: true, onLink: handleLink })`
-  2. **Comments (`N`)**: Chronological comments via `ui.markdown({ source: comment.body, selectable: true, onLink: handleLink })`
+- **No tabs**: the same conversation page as PRs, without the check counts and file totals.
 
 ### 6.4 "Send to OpenCode" & Security Handling (`gui/format.ts`)
 - **Untrusted external content**: PR and issue titles, bodies, and comments come from external authors and may contain prompt-injection text.
@@ -447,10 +447,12 @@ Match real captured `gh` stderr strings (saved under `test/fixtures/`):
 - **Link sanitization**: `onLink` handlers and browser buttons validate URLs through `safeOpenExternal(url)` which allows **only `http:` and `https:`** protocols before calling `System.OpenExternal(url)` (blocking `file:`, `javascript:`, custom OS URI schemes, etc.).
 
 ### 6.5 Adding Comments (Slice 5)
-- A multiline text box and a **Comment** button sit below the list in the **Comments** tab, for PRs and Issues.
+- A multiline text box and a **Comment** button come after the last comment, for PRs and Issues.
+- The page is one `ui.virtualList` (description, comments, box), so long threads only draw the rows in view.
 - The button is disabled while the text is empty or a comment is being posted.
-- After posting, the box is cleared and the item reloads. On failure, the text stays and the error is shown.
-- Drafts are kept per item while the panel is open, so switching tabs doesn't lose or misplace them.
+- After posting, the box is cleared and the item reloads in place. On failure, the text stays and the error is shown.
+- Drafts are kept per item while the panel is open, so switching items doesn't lose or misplace them.
+- The user's own conversation comments have **Edit** and **Delete** icons. Edit opens the text in the same box with **Save** and **Cancel**, and the draft of a new comment comes back afterwards. Delete asks first, showing the start of the comment.
 
 ### 6.6 Merging (Slice 6)
 - **Placement**: a full-width bar below the title and badges, shown only for open PRs when the user has write access (`WRITE`, `MAINTAIN` or `ADMIN`).
@@ -475,7 +477,7 @@ Match real captured `gh` stderr strings (saved under `test/fixtures/`):
 
 ## 7. Security, Performance & Edge Cases
 
-- **Writes are always deliberate**: comments and merges only follow a click by the user, and merges also need a confirmation. A write that fails or times out is never retried automatically, because it may have reached GitHub.
+- **Writes are always deliberate**: comments and merges only follow a click by the user, and merges and deletions also need a confirmation. A write that fails or times out is never retried automatically, because it may have reached GitHub.
 - **No shell injection**: Always call `execFile("gh", [...])` and `execFile("git", [...])` with argument arrays.
 - **Diff limits**: Desktop's `Diff.FromPatch()` throws above 64 files, 10,000 lines in one file, or 2 MiB. The server drops whole files that would exceed these limits (with a 1.5 MB total) and returns `omittedFiles`, so the patch always stays valid. GitHub itself refuses diffs above 300 files, which the panel shows as an error.
 - **Bounded composer notes**: Cap attached note payloads at ~12 KiB (body + up to 10 recent comments + changed file list).
@@ -507,7 +509,7 @@ Build vertically in thin, verifiable end-to-end slices so the experimental GUI r
    - Implement GraphQL `listIssues` (including `issuesDisabled` empty state) and `getIssue`, with parsing tests.
    - Build Issues list, detail Overview & Comments tabs, and the *Send to OpenCode* action.
 5. **Slice 5 — Add Comments**
-   - Implement `addComment` and the comment box (§6.5) for PRs and Issues.
+   - Implement `addComment`, `updateComment`, `deleteComment` and the comment box (§6.5) for PRs and Issues.
 6. **Slice 6 — Merge**
    - Implement `mergePullRequest`, the merge bar, method menu and confirmation (§6.6), with tests for when merging is allowed.
 7. **Slice 7 — Search & Account Help**

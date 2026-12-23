@@ -127,17 +127,27 @@ export function summarizeChecks(checks: any[]): CheckSummary {
   return { state, ...summary }
 }
 
+/** `gh` gives a comment's REST ID only as the end of its URL: `…#issuecomment-123`. */
+function ownCommentId(comment: any): number | undefined {
+  const id = /#issuecomment-(\d+)$/.exec(comment.url ?? "")?.[1]
+  return comment.viewerDidAuthor && id ? Number(id) : undefined
+}
+
 /** Merges conversation comments, reviews and inline comments, oldest first. */
 function parseComments(comments: any[], reviews: any[], inline: any[]): Comment[] {
   return [
     ...comments
       .filter((comment) => !comment.isMinimized)
-      .map((comment): Comment => ({
-        kind: "comment",
-        author: login(comment.author),
-        body: comment.body,
-        createdAt: comment.createdAt,
-      })),
+      .map((comment): Comment => {
+        const ownId = ownCommentId(comment)
+        return {
+          kind: "comment",
+          author: login(comment.author),
+          body: comment.body,
+          createdAt: comment.createdAt,
+          ...(ownId ? { ownId } : {}),
+        }
+      }),
     ...reviews
       // Skip unsubmitted reviews, and empty ones that only group inline comments.
       .filter((review) => review.state !== "PENDING" && (review.body || review.state !== "COMMENTED"))
@@ -259,6 +269,25 @@ export async function getIssue(cwd: string, number: number): Promise<IssueDetail
   const repo = await getRepoInfo(cwd)
   const repoFlag = `${repo.host}/${repo.nameWithOwner}`
   return parseIssue(await run("gh", ["issue", "view", String(number), "-R", repoFlag, "--json", ISSUE_FIELDS], cwd))
+}
+
+/** Comments on a pull request or an issue. GitHub numbers them together and uses one endpoint for both. */
+export async function addComment(cwd: string, number: number, body: string): Promise<void> {
+  const repo = await getRepoInfo(cwd)
+  const path = `repos/${repo.nameWithOwner}/issues/${number}/comments`
+  await run("gh", ["api", "--method", "POST", "--hostname", repo.host, path, "-F", "body=@-"], cwd, body)
+}
+
+export async function updateComment(cwd: string, id: number, body: string): Promise<void> {
+  const repo = await getRepoInfo(cwd)
+  const path = `repos/${repo.nameWithOwner}/issues/comments/${id}`
+  await run("gh", ["api", "--method", "PATCH", "--hostname", repo.host, path, "-F", "body=@-"], cwd, body)
+}
+
+export async function deleteComment(cwd: string, id: number): Promise<void> {
+  const repo = await getRepoInfo(cwd)
+  const path = `repos/${repo.nameWithOwner}/issues/comments/${id}`
+  await run("gh", ["api", "--method", "DELETE", "--hostname", repo.host, path], cwd)
 }
 
 export async function getPullRequest(cwd: string, number: number): Promise<PullRequestDetail> {
