@@ -24,7 +24,7 @@
    - Inspect an Issue's metadata (author, assignees, labels, state), Markdown description, and comments.
 4. **"Send to OpenCode" workflow**:
    - Attach a PR or Issue (metadata, body, URL, changed file list, and recent comments) directly to the active OpenCode session's composer as a structured note card (`Composer.AttachNote`) marked clearly as **untrusted quoted external content**, and focus the composer without ever auto-sending.
-   - Provide one *Send to OpenCode* action for both. The user types what they want done.
+   - Provide one button each: *Review in OpenCode* for PRs and *Investigate in OpenCode* for Issues. It attaches the note and, if the composer is empty, adds a one-line prompt the user can edit before sending.
 5. **Forge-agnostic naming & clean boundary**:
    - Use neutral naming (`opencode-git-panel`, RPC ID `git-panel`) and keep the RPC contract forge-neutral so GitLab (`glab`) can be added later without renaming the plugin or rewriting the GUI.
 6. **Zero-config authentication (v1)**:
@@ -412,7 +412,7 @@ Match real captured `gh` stderr strings (saved under `test/fixtures/`):
   - **Issue Row**: `#45` + title, state badge, `@author · commentCount · updated`, labels (up to 3 + `+N`).
 
 #### C. PR Detail View
-- **Top Action Bar**: `← Back`, **Send to OpenCode**, **Open in Browser**
+- **Top Action Bar**: `← Back`, **Review in OpenCode**, **Open in Browser**
 - **Metadata Header**: `#123 Title`, state/draft/review badges, detailed CI checks summary (`passed/failed/pending`), `head → base`, author, `+add/-del` across `N files`, labels.
 - **Detail Sub-tabs (`ui.tabs`)**:
   1. **Overview**: PR description rendered via `ui.markdown({ source: detail.body, selectable: true, onLink: handleLink })` + changed files summary list.
@@ -423,7 +423,7 @@ Match real captured `gh` stderr strings (saved under `test/fixtures/`):
      - Rendered using OpenCode Desktop's native **`ui.diffView({ diff, mode: "unified", list: true })`** (collapsible per-file unified diff with native syntax highlighting and intraline diffing).
 
 #### D. Issue Detail View
-- **Top Action Bar**: `← Back`, **Send to OpenCode**, **Open in Browser**
+- **Top Action Bar**: `← Back`, **Investigate in OpenCode**, **Open in Browser**
 - **Metadata Header**: `#45 Title`, state badge, author, assignees, labels, timestamps.
 - **Detail Sub-tabs (`ui.tabs`)**:
   1. **Overview**: `ui.markdown({ source: detail.body, selectable: true, onLink: handleLink })`
@@ -432,7 +432,7 @@ Match real captured `gh` stderr strings (saved under `test/fixtures/`):
 ### 6.4 "Send to OpenCode" & Security Handling (`gui/format.ts`)
 - **Untrusted external content**: PR and issue titles, bodies, and comments come from external authors and may contain prompt-injection text.
   - Wrap the attached note in explicit untrusted-data framing (e.g. header note stating it is external untrusted GitHub data for reference only, with quoted/fenced body & comments).
-  - **Never auto-send** (`Composer.SendAttachment` is intentionally unused and `server-write` is not requested). The plugin only calls `Composer.AttachNote` and `Composer.Focus()`, leaving submission strictly in the user's hands.
+  - **Never auto-send** (`Composer.SendAttachment` is intentionally unused and `server-write` is not requested). The plugin only calls `Composer.AttachNote`, `Composer.InsertText` (only when the composer is empty) and `Composer.Focus()`, leaving submission strictly in the user's hands.
 - **Link sanitization**: `onLink` handlers and browser buttons validate URLs through `safeOpenExternal(url)` which allows **only `http:` and `https:`** protocols before calling `System.OpenExternal(url)` (blocking `file:`, `javascript:`, custom OS URI schemes, etc.).
 
 ---

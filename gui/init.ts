@@ -62,6 +62,9 @@ type DirectoryState = {
  */
 type RpcBody<T> = { output?: T; type?: string; message?: string }
 
+const REVIEW_PROMPT = "Review this pull request for bugs, risky changes and missing tests."
+const INVESTIGATE_PROMPT = "Investigate this issue, find the likely cause and suggest a fix."
+
 // The server allows 25 seconds per command and runs up to three in a row.
 const RPC_TIMEOUT_SECONDS = 90
 
@@ -199,20 +202,24 @@ export default plugin.defineWindow((ctx) => {
     else Toast.Info("Only web links can be opened")
   }
 
-  function attach(note: { title: string; text: string; href: string }) {
+  /** Attaches a note and suggests a prompt. The user edits and sends it. */
+  function attach(note: { title: string; text: string; href: string }, prompt: string) {
+    const isEmpty = !Composer.Text().trim()
     if (!Composer.AttachNote(note)) {
       Toast.Error("Could not attach the note", "Open a session with a composer first.")
       return
     }
+    // Leave alone anything the user is already writing.
+    if (isEmpty) Composer.InsertText(prompt)
     Composer.Focus()
   }
 
   function attachPullRequest(repo: RepoInfo, pr: PullRequestDetail) {
-    attach({ title: `PR #${pr.number}: ${pr.title}`, text: pullRequestNote(repo, pr), href: pr.url })
+    attach({ title: `PR #${pr.number}: ${pr.title}`, text: pullRequestNote(repo, pr), href: pr.url }, REVIEW_PROMPT)
   }
 
   function attachIssue(repo: RepoInfo, issue: IssueDetail) {
-    attach({ title: `Issue #${issue.number}: ${issue.title}`, text: issueNote(repo, issue), href: issue.url })
+    attach({ title: `Issue #${issue.number}: ${issue.title}`, text: issueNote(repo, issue), href: issue.url }, INVESTIGATE_PROMPT)
   }
 
   function backButton(view: View, onBack: () => void): UiNode {

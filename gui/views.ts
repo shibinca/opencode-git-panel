@@ -223,7 +223,7 @@ type HeaderProps<T> = {
 function detailHeader<T extends DetailTab>(
   view: View,
   item: { number: number; title: string; url: string; labels: string[] },
-  content: { badges: (UiNode | null)[]; info: string; tabs: UiTabItem[] },
+  content: { badges: (UiNode | null)[]; info: string; sendLabel: string; tabs: UiTabItem[] },
   props: HeaderProps<T>,
 ): UiNode {
   return ui.col({ w: "full", px: 16, pb: 8, gap: 10 }, [
@@ -234,7 +234,7 @@ function detailHeader<T extends DetailTab>(
     ]),
     ui.text(content.info, { w: "full", size: 12, color: "text-weak", wrap: true }),
     ui.row({ w: "full", gap: 8, wrap: true }, [
-      ui.button({ text: "Send to OpenCode", variant: "primary", size: "small", onPress: view.Handler(props.onAttach) }),
+      ui.button({ text: content.sendLabel, variant: "primary", size: "small", onPress: view.Handler(props.onAttach) }),
       ui.button({
         text: "Open in Browser",
         icon: "square-arrow-top-right",
@@ -263,6 +263,7 @@ export function pullRequestHeader(view: View, pr: PullRequestDetail, props: Head
         pr.mergeable === "CONFLICTING" ? ui.badge({ text: "Conflicts", variant: "danger" }) : null,
       ],
       info: `@${pr.author} · ${pr.headRefName} → ${pr.baseRefName} · updated ${relativeTime(pr.updatedAt, Date.now())}`,
+      sendLabel: "Review in OpenCode",
       tabs: [
         { id: "overview", label: "Overview" },
         { id: "comments", label: "Comments", badge: String(pr.comments.length) },
@@ -281,6 +282,7 @@ export function issueHeader(view: View, issue: IssueDetail, props: HeaderProps<I
     {
       badges: [stateBadge(issue)],
       info: `@${issue.author} · assigned to ${assignees} · updated ${relativeTime(issue.updatedAt, Date.now())}`,
+      sendLabel: "Investigate in OpenCode",
       tabs: [
         { id: "overview", label: "Overview" },
         { id: "comments", label: "Comments", badge: String(issue.comments.length) },
