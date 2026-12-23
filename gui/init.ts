@@ -36,7 +36,7 @@ type Selected = {
   detail: Load<PullRequestDetail>
   /** Loaded when the Diff tab is first opened. */
   diff?: Load<{ document: DiffDocument; omittedFiles: number }>
-  /** Set for a moment to scroll down to the comments. */
+  /** Set for a moment to scroll down to the comment box. */
   showComments?: boolean
 }
 

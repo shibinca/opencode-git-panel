@@ -342,7 +342,7 @@ export function conversation(
     version: number
     editor: Editor
     posting: boolean
-    /** Set for a moment to scroll down to the comments. */
+    /** Set for a moment to scroll down to the comment box. */
     showComments: boolean
     onShowComments: () => void
     onSubmit: () => void
@@ -358,10 +358,10 @@ export function conversation(
       ui.row({ w: "full" }, [
         ui.button({
           text: commentCount(comments.length),
-          icon: "arrow-down",
+          icon: "speech-bubble",
           size: "small",
           variant: "outline",
-          help: "Go to comments",
+          help: "Go to the latest comments",
           onPress: view.Handler(props.onShowComments),
         }),
       ]),
@@ -383,11 +383,11 @@ export function conversation(
     version: props.version,
     // Typing only redraws the comment box.
     rowVersions: Array.from({ length: comments.length + 2 }, (_, index) => (index === boxIndex ? props.editor.Version() : 0)),
-    scrollToIndex: props.showComments ? 1 : undefined,
+    scrollToIndex: props.showComments ? boxIndex : undefined,
     renderRow: (index) => {
       if (index === 0) return top()
       if (index > 1) return row(index)
-      // The heading shares a row with what follows it, so jumping here shows both.
+      // The heading shares a row with the first comment, or with the box when there are none.
       return ui.col({ w: "full" }, [
         ui.divider(),
         ui.text(commentCount(comments.length), { px: 16, pt: 12, weight: "semibold", color: "text-strong" }),

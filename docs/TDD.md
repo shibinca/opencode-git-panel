@@ -425,7 +425,7 @@ Match real captured `gh` stderr strings (saved under `test/fixtures/`):
 - **Top Action Bar**: `← Back`, **Review in OpenCode**, **Open in Browser**
 - **Metadata Header**: `#123 Title`, state/draft/review badges, detailed CI checks summary (`passed/failed/pending`), `head → base`, author, `+add/-del` across `N files`, labels.
 - **Detail Sub-tabs (`ui.tabs`)**:
-  1. **Conversation**: check counts and changed-file totals, a comment count that scrolls to the thread, the description, all comments and the comment box, on one page as on GitHub. Chronological conversation comments, review summaries, and inline code comments (with `path:line` badge), each rendered via `ui.markdown({ source: comment.body, selectable: true, onLink: handleLink })`.
+  1. **Conversation**: check counts and changed-file totals, a comment count that scrolls to the comment box, the description, all comments and the comment box, on one page as on GitHub. Chronological conversation comments, review summaries, and inline code comments (with `path:line` badge), each rendered via `ui.markdown({ source: comment.body, selectable: true, onLink: handleLink })`.
   2. **Diff (`N files`)**:
      - Lazy-loaded on first visit (`getPullRequestDiff`).
      - Truncation banner if `diff.truncated` (showing omitted file count + *Open diff on GitHub* link).
