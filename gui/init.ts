@@ -10,7 +10,7 @@ import type {
   PullRequestList,
   RepoInfo,
 } from "../src/types"
-import { issueNote, isWebUrl, pullRequestNote, reviewPrompt } from "./format"
+import { issueNote, isWebUrl, pullRequestNote } from "./format"
 import type { DetailTab, IssueTab, Section } from "./views"
 import {
   ISSUE_FILTERS,
@@ -199,19 +199,16 @@ export default plugin.defineWindow((ctx) => {
     else Toast.Info("Only web links can be opened")
   }
 
-  function attach(note: { title: string; text: string; href: string }, prompt?: string) {
-    const isEmpty = !Composer.Text().trim()
+  function attach(note: { title: string; text: string; href: string }) {
     if (!Composer.AttachNote(note)) {
       Toast.Error("Could not attach the note", "Open a session with a composer first.")
       return
     }
-    // Never mix the prompt into something the user is already writing.
-    if (prompt && isEmpty) Composer.InsertText(prompt)
     Composer.Focus()
   }
 
-  function attachPullRequest(repo: RepoInfo, pr: PullRequestDetail, prompt?: string) {
-    attach({ title: `PR #${pr.number}: ${pr.title}`, text: pullRequestNote(repo, pr), href: pr.url }, prompt)
+  function attachPullRequest(repo: RepoInfo, pr: PullRequestDetail) {
+    attach({ title: `PR #${pr.number}: ${pr.title}`, text: pullRequestNote(repo, pr), href: pr.url })
   }
 
   function attachIssue(repo: RepoInfo, issue: IssueDetail) {
@@ -354,7 +351,6 @@ export default plugin.defineWindow((ctx) => {
                 changed.Fire()
               },
               onAttach: () => attachPullRequest(repo, detail.value),
-              onReview: () => attachPullRequest(repo, detail.value, reviewPrompt(repo, detail.value)),
               onOpen: openUrl,
             }),
             ...tabView(view, selected, detail.value, version),

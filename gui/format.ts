@@ -75,7 +75,12 @@ export function pullRequestNote(repo: RepoInfo, pr: PullRequestDetail): string {
     ...files,
     ...latestComments(pr.comments),
   ].join("\n")
-  return `GitHub pull request #${pr.number} in ${repo.nameWithOwner}: ${pr.url}\n\n${untrusted(content)}`
+  return [
+    `GitHub pull request #${pr.number} in ${repo.nameWithOwner}: ${pr.url}`,
+    `Read the full diff with \`gh pr diff ${pr.number} -R ${repo.host}/${repo.nameWithOwner}\`.`,
+    "",
+    untrusted(content),
+  ].join("\n")
 }
 
 export function issueNote(repo: RepoInfo, issue: IssueDetail): string {
@@ -91,8 +96,4 @@ export function issueNote(repo: RepoInfo, issue: IssueDetail): string {
     ...latestComments(issue.comments),
   ].join("\n")
   return `GitHub issue #${issue.number} in ${repo.nameWithOwner}: ${issue.url}\n\n${untrusted(content)}`
-}
-
-export function reviewPrompt(repo: RepoInfo, pr: PullRequestDetail): string {
-  return `Review pull request #${pr.number} for bugs, risky changes and missing tests. Read the diff with \`gh pr diff ${pr.number} -R ${repo.host}/${repo.nameWithOwner}\`.`
 }

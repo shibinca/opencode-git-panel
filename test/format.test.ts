@@ -38,6 +38,7 @@ describe("pullRequestNote", () => {
   test("includes the main details", () => {
     const note = pullRequestNote(repo, pr)
     expect(note).toStartWith("GitHub pull request #7 in acme/widgets: https://github.com/acme/widgets/pull/7")
+    expect(note).toContain("gh pr diff 7 -R github.com/acme/widgets")
     expect(note).toContain("Adds widgets.")
     expect(note).toContain("- src/widgets.ts (+1 -0)")
     expect(note).toContain("[hubot, src/widgets.ts:3] Nice.")
