@@ -4,6 +4,7 @@ import type {
   IssueDetail,
   IssueFilter,
   IssueList,
+  MergeMethod,
   PullRequestDetail,
   PullRequestDiff,
   PullRequestFilter,
@@ -14,6 +15,8 @@ import { excerpt, issueNote, isWebUrl, pullRequestNote } from "./format"
 import type { DetailTab, Section } from "./views"
 import {
   ISSUE_FILTERS,
+  MERGE_LABELS,
+  MERGE_MENU,
   PULL_REQUEST_FILTERS,
   conversation,
   diffTab,
@@ -54,6 +57,8 @@ type DirectoryState = {
   list: Load<PullRequestList>
   /** The open pull request. Without one, the panel shows the list. */
   selected?: Selected
+  /** The merge method the user picked. Without one, their GitHub default is used. */
+  mergeMethod?: MergeMethod
   issueFilter: IssueFilter
   /** Loaded when the Issues section is first opened. */
   issues?: Load<IssueList>
@@ -77,6 +82,7 @@ export default plugin.defineWindow((ctx) => {
   const System = ctx.GetService("System")
   const Toast = ctx.GetService("Toast")
   const Dialog = ctx.GetService("Dialog")
+  const Menu = ctx.GetService("Menu")
   const Diff = ctx.GetService("Diff")
 
   const changed = ctx.CreateSignal()
@@ -88,7 +94,7 @@ export default plugin.defineWindow((ctx) => {
   const commentEditor = ctx.CreateEditor()
   const drafts = new Map<string, string>()
   let activeDraft = ""
-  /** Drafts and comments with a change on its way to GitHub. */
+  /** Drafts, comments and merges with a change on its way to GitHub. */
   const posting = new Set<string>()
 
   async function call<T>(directory: string, method: string, input: object): Promise<Load<T>> {
@@ -287,8 +293,8 @@ export default plugin.defineWindow((ctx) => {
     else if (selected?.number === number) await fetchDetail(directory, state, selected)
   }
 
-  /** Runs one change to a comment. A failed change may still have reached GitHub, so it is never retried. */
-  async function changeComment(
+  /** Sends one change to GitHub and reloads the item. A failed change may still have reached GitHub, so it is never retried. */
+  async function sendChange(
     directory: string,
     state: DirectoryState,
     change: { number: number; key: string; method: string; input: object; failure: string; onDone: () => void },
@@ -313,7 +319,7 @@ export default plugin.defineWindow((ctx) => {
     const body = commentEditor.Text().trimEnd()
     if (!body || posting.has(key)) return
     task.spawn(() =>
-      changeComment(directory, state, {
+      sendChange(directory, state, {
         number,
         key,
         method: editing ? "updateComment" : "addComment",
@@ -344,13 +350,62 @@ export default plugin.defineWindow((ctx) => {
     })
     const key = draftKey(directory, selected.number, id)
     if (!confirmed || posting.has(key)) return
-    await changeComment(directory, state, {
+    await sendChange(directory, state, {
       number: selected.number,
       key,
       method: "deleteComment",
       input: { id },
       failure: "Could not delete the comment",
       onDone: () => closeEdit(directory, selected, id),
+    })
+  }
+
+  function mergeKey(directory: string, number: number): string {
+    return `${directory}#${number}/merge`
+  }
+
+  function mergeMethod(state: DirectoryState, repo: RepoInfo): MergeMethod | undefined {
+    return state.mergeMethod && repo.mergeMethods.includes(state.mergeMethod) ? state.mergeMethod : repo.mergeMethods[0]
+  }
+
+  async function chooseMergeMethod(state: DirectoryState, repo: RepoInfo) {
+    const current = mergeMethod(state, repo)
+    const picked = await Menu.OpenAsync({
+      anchorKey: MERGE_MENU,
+      align: "end",
+      label: "Merge method",
+      items: repo.mergeMethods.map((method) => ({ id: method, title: MERGE_LABELS[method], checked: method === current })),
+    })
+    const method = repo.mergeMethods.find((method) => method === picked)
+    if (!method) return
+    state.mergeMethod = method
+    changed.Fire()
+  }
+
+  async function merge(directory: string, state: DirectoryState, selected: Selected, pr: PullRequestDetail, method: MergeMethod) {
+    const { failed, pending } = pr.checks
+    const checks = failed || pending ? `\n\nChecks: ${failed} failed, ${pending} still running.` : ""
+    const confirmed = await Dialog.ConfirmAsync({
+      title: `Merge pull request #${pr.number}?`,
+      body: `${pr.title}\n\n${MERGE_LABELS[method]} into ${pr.baseRefName}.${checks}`,
+      confirmLabel: MERGE_LABELS[method],
+    })
+    const key = mergeKey(directory, pr.number)
+    if (!confirmed || posting.has(key)) return
+    await sendChange(directory, state, {
+      number: pr.number,
+      key,
+      method: "mergePullRequest",
+      input: { number: pr.number, method, headSha: pr.headSha },
+      failure: "Could not merge the pull request",
+      onDone: () => {
+        loadList(directory, state)
+        const { detail } = selected
+        if (detail.tag !== "ready") return
+        if (detail.value.state === "MERGED") Toast.Success(`Merged pull request #${pr.number}`)
+        // A merge queue merges later.
+        else Toast.Info("GitHub accepted the merge", `Pull request #${pr.number} is not merged yet. Refresh in a moment.`)
+      },
     })
   }
 
@@ -530,6 +585,7 @@ export default plugin.defineWindow((ctx) => {
   ): (UiNode | null)[] {
     const { repo } = state
     const { detail } = selected
+    const method = repo && mergeMethod(state, repo)
     return [
       backButton(view, () => closeDetail(state)),
       detail.tag === "loading" ? message("Loading pull request…") : null,
@@ -542,6 +598,13 @@ export default plugin.defineWindow((ctx) => {
                 selected.tab = tab
                 if (tab === "diff" && !selected.diff) loadDiff(directory, state, selected)
                 changed.Fire()
+              },
+              merge: method && {
+                method,
+                hasMenu: repo.mergeMethods.length > 1,
+                merging: posting.has(mergeKey(directory, selected.number)),
+                onMerge: () => merge(directory, state, selected, detail.value, method),
+                onMenu: () => chooseMergeMethod(state, repo),
               },
               onAttach: () => attachPullRequest(repo, detail.value),
               onOpen: openUrl,

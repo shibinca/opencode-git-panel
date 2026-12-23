@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { excerpt, issueNote, isWebUrl, pullRequestNote, relativeTime } from "../gui/format"
+import { excerpt, issueNote, isWebUrl, mergeBlocker, pullRequestNote, relativeTime } from "../gui/format"
 import type { PullRequestDetail, RepoInfo } from "../src/types"
 
 const repo: RepoInfo = {
@@ -9,6 +9,7 @@ const repo: RepoInfo = {
   defaultBranch: "main",
   isPrivate: false,
   issuesEnabled: true,
+  mergeMethods: ["merge"],
 }
 
 const pr: PullRequestDetail = {
@@ -29,6 +30,8 @@ const pr: PullRequestDetail = {
   updatedAt: "2026-01-01T00:00:00Z",
   body: "Adds widgets.",
   mergeable: "MERGEABLE",
+  mergeState: "CLEAN",
+  headSha: "a".repeat(40),
   checks: { state: "none", passed: 0, failed: 0, pending: 0 },
   files: [{ path: "src/widgets.ts", additions: 1, deletions: 0 }],
   comments: [{ kind: "inline", author: "hubot", body: "Nice.", createdAt: "2026-01-01T00:00:00Z", path: "src/widgets.ts", line: 3 }],
@@ -89,6 +92,16 @@ test("relativeTime", () => {
   expect(relativeTime("2026-12-23T11:59:50Z", now)).toBe("just now")
   expect(relativeTime("2026-12-23T09:00:00Z", now)).toBe("3h ago")
   expect(relativeTime("2026-10-01T00:00:00Z", now)).toBe("2mo ago")
+})
+
+test("mergeBlocker says why a pull request can't be merged", () => {
+  expect(mergeBlocker(pr)).toBeUndefined()
+  expect(mergeBlocker({ ...pr, mergeState: "UNSTABLE" })).toBeUndefined()
+  expect(mergeBlocker({ ...pr, isDraft: true, mergeState: "DRAFT" })).toContain("draft")
+  expect(mergeBlocker({ ...pr, mergeable: "CONFLICTING", mergeState: "DIRTY" })).toContain("conflicts")
+  expect(mergeBlocker({ ...pr, mergeState: "BEHIND" })).toContain("out of date")
+  expect(mergeBlocker({ ...pr, mergeState: "BLOCKED" })).toContain("Blocked")
+  expect(mergeBlocker({ ...pr, mergeable: "UNKNOWN", mergeState: "UNKNOWN" })).toContain("still checking")
 })
 
 test("excerpt keeps the first words", () => {

@@ -5,7 +5,7 @@ import { getRepoInfo, limitDiff, parseIssue, parseIssueList, parsePullRequest, p
 
 // Captured from gh 2.87.2 and git 2.53.0.
 const REPO_VIEW =
-  '{"defaultBranchRef":{"name":"main"},"hasIssuesEnabled":true,"isPrivate":true,"nameWithOwner":"acme/widgets","url":"https://github.com/acme/widgets"}'
+  '{"defaultBranchRef":{"name":"main"},"hasIssuesEnabled":true,"isPrivate":true,"nameWithOwner":"acme/widgets","url":"https://github.com/acme/widgets","viewerPermission":"WRITE","viewerDefaultMergeMethod":"SQUASH","mergeCommitAllowed":true,"squashMergeAllowed":true,"rebaseMergeAllowed":false}'
 const NOT_LOGGED_IN =
   "To get started with GitHub CLI, please run:  gh auth login\nAlternatively, populate the GH_TOKEN environment variable with a GitHub API authentication token."
 const NOT_A_REPO = "fatal: not a git repository (or any of the parent directories): .git"
@@ -26,7 +26,12 @@ describe("parseRepoView", () => {
       currentBranch: "feature",
       isPrivate: true,
       issuesEnabled: true,
+      mergeMethods: ["squash", "merge"],
     })
+  })
+
+  test("offers no merge methods without write access", () => {
+    expect(parseRepoView(REPO_VIEW.replace("WRITE", "READ"), "").mergeMethods).toEqual([])
   })
 
   test("omits the branch on a detached HEAD", () => {
@@ -204,6 +209,7 @@ describe("errors", () => {
     expect(
       classifyError("GraphQL: Could not resolve to a PullRequest with the number of 9999. (repository.pullRequest)").code,
     ).toBe("not_found")
+    expect(classifyError("GraphQL: Head branch was modified. Review and try the merge again. (mergePullRequest)").message).toContain("New commits")
     expect(classifyError(NOT_A_REPO).code).toBe("not_a_git_repo")
     expect(classifyError(NOT_LOGGED_IN).code).toBe("not_authenticated")
     expect(classifyError(OFFLINE)).toMatchObject({ code: "command_failed", message: OFFLINE })

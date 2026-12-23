@@ -1,6 +1,6 @@
 # Technical Design Document: `opencode-git-panel`
 
-- **Status**: Slices 1-5 built. Merging, search and account help remain for v1.
+- **Status**: Slices 1-6 built. Search and account help remain for v1.
 - **Target Platform**: OpenCode V2 (`@opencode/plugin` pinned to `2.6.6`, OpenCode Desktop GUI Contract `1.22`)
 - **Location**: `C:\shibin\projects\opencode-git-panel`
 - **Primary Forge (v1)**: GitHub via local `gh` CLI (`2.87+`)

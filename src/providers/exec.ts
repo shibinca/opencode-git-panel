@@ -18,6 +18,8 @@ export function classifyError(stderr: string): GitPanelError {
     return new GitPanelError("not_authenticated", "Run `gh auth login` in your terminal, then click Refresh.")
   if (/Could not resolve to (a PullRequest|an issue)/i.test(stderr))
     return new GitPanelError("not_found", "This pull request or issue does not exist.")
+  if (/head branch was modified|head sha/i.test(stderr))
+    return new GitPanelError("command_failed", "New commits were pushed since you opened this pull request. Refresh and check them before merging.")
   if (/diff exceeded the maximum/i.test(stderr))
     return new GitPanelError("command_failed", "GitHub cannot return a diff this large. Open the pull request in the browser instead.")
   return new GitPanelError("command_failed", stderr.trim().slice(0, 500) || "The command failed.")
