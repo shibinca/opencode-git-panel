@@ -35,7 +35,7 @@
 ### 1.2 Non-Goals (Deferred to v2+)
 - **Split diff mode**: v1 ships **unified diff only** (`ui.diffView({ diff, mode: "unified", list: true })`), which fits comfortably in a 420pt side panel without requiring a separate file picker or widening the panel via `isWide`.
 - Fork repo switcher (v1 defaults to `gh repo set-default` / `upstream`).
-- Other write operations on GitHub: replying to a line of code, submitting reviews or approvals, editing or deleting comments, closing or reopening, creating issues, and checking out branches.
+- Other write operations on GitHub: replying to a line of code, submitting reviews or approvals, editing or deleting review summaries and inline comments, closing or reopening, creating issues, and checking out branches.
 - Merge extras: auto-merge, admin override, and editing the commit message.
 - Cross-repository global inbox across unrelated projects.
 - GitLab (`glab`) / Bitbucket / Azure DevOps implementations.
@@ -303,6 +303,8 @@ RPC ID: **`"git-panel"`**
 | `listIssues` | `{ state?: "open" \| "closed" \| "all", query?: string, limit?: number, force?: boolean }` | `{ items: IssueSummary[], repo: RepoInfo, issuesDisabled: boolean }` | Defaults: `state: "open"`, `limit: 50`. As built: returns the newest 20 plus `hasMore`, like `listPullRequests`. When Issues are turned off, `items` is empty and the panel reads `repo.issuesEnabled`. |
 | `getIssue` | `{ number: number, force?: boolean }` | `{ detail: IssueDetail }` | Full issue body and comments. |
 | `addComment` *(Slice 5)* | `{ number: number, body: string }` | `{}` | Posts a comment. PRs and Issues share one numbering and one GitHub endpoint, so one method serves both. |
+| `updateComment` *(Slice 5)* | `{ id: number, body: string }` | `{}` | Replaces the text of one of the user's conversation comments. |
+| `deleteComment` *(Slice 5)* | `{ id: number }` | `{}` | Deletes one of the user's conversation comments. |
 | `mergePullRequest` *(Slice 6)* | `{ number: number, method: "merge" \| "squash" \| "rebase", headSha: string }` | `{}` | Merges the PR only if its latest commit is still `headSha`. |
 
 ### 4.3 Declared Typed RPC Errors & GUI Transport Verification
@@ -355,6 +357,7 @@ For `gh api graphql`, pass strings (owner, name, search text) with `-f` and only
 | Issue Detail | `gh issue view <num> -R <repoFlag> --json number,title,body,state,url,author,labels,assignees,comments,createdAt,updatedAt` | Normalized to `IssueDetail`. |
 
 | Add Comment *(Slice 5)* | `gh api --method POST --hostname <host> repos/<owner>/<repo>/issues/<num>/comments -F body=@-` | The text goes through stdin, so its length and special characters are safe on Windows. |
+| Edit or Delete Comment *(Slice 5)* | `gh api --method PATCH\|DELETE --hostname <host> repos/<owner>/<repo>/issues/comments/<id>` | Editing adds `-F body=@-`. The ID comes from the end of the comment's URL, and `viewerDidAuthor` tells whose it is. |
 | Merge PR *(Slice 6)* | `gh pr merge <num> -R <repoFlag> --merge\|--squash\|--rebase --match-head-commit <headSha>` | Never passes `--admin`, `--auto` or `--delete-branch`. The repository's own setting decides whether the branch is deleted. |
 
 For merging, `gh repo view` also reads `viewerPermission`, `viewerDefaultMergeMethod`, `mergeCommitAllowed`, `squashMergeAllowed` and `rebaseMergeAllowed`, and PR details also read `headRefOid` and `mergeStateStatus`.
@@ -448,6 +451,7 @@ Match real captured `gh` stderr strings (saved under `test/fixtures/`):
 - The button is disabled while the text is empty or a comment is being posted.
 - After posting, the box is cleared and the item reloads in place. On failure, the text stays and the error is shown.
 - Drafts are kept per item while the panel is open, so switching items doesn't lose or misplace them.
+- The user's own conversation comments have **Edit** and **Delete** icons. Edit opens the text in the same box with **Save** and **Cancel**, and the draft of a new comment comes back afterwards. Delete asks first, showing the start of the comment.
 
 ### 6.6 Merging (Slice 6)
 - **Placement**: a full-width bar below the title and badges, shown only for open PRs when the user has write access (`WRITE`, `MAINTAIN` or `ADMIN`).
@@ -472,7 +476,7 @@ Match real captured `gh` stderr strings (saved under `test/fixtures/`):
 
 ## 7. Security, Performance & Edge Cases
 
-- **Writes are always deliberate**: comments and merges only follow a click by the user, and merges also need a confirmation. A write that fails or times out is never retried automatically, because it may have reached GitHub.
+- **Writes are always deliberate**: comments and merges only follow a click by the user, and merges and deletions also need a confirmation. A write that fails or times out is never retried automatically, because it may have reached GitHub.
 - **No shell injection**: Always call `execFile("gh", [...])` and `execFile("git", [...])` with argument arrays.
 - **Diff limits**: Desktop's `Diff.FromPatch()` throws above 64 files, 10,000 lines in one file, or 2 MiB. The server drops whole files that would exceed these limits (with a 1.5 MB total) and returns `omittedFiles`, so the patch always stays valid. GitHub itself refuses diffs above 300 files, which the panel shows as an error.
 - **Bounded composer notes**: Cap attached note payloads at ~12 KiB (body + up to 10 recent comments + changed file list).
@@ -504,7 +508,7 @@ Build vertically in thin, verifiable end-to-end slices so the experimental GUI r
    - Implement GraphQL `listIssues` (including `issuesDisabled` empty state) and `getIssue`, with parsing tests.
    - Build Issues list, detail Overview & Comments tabs, and the *Send to OpenCode* action.
 5. **Slice 5 — Add Comments**
-   - Implement `addComment` and the comment box (§6.5) for PRs and Issues.
+   - Implement `addComment`, `updateComment`, `deleteComment` and the comment box (§6.5) for PRs and Issues.
 6. **Slice 6 — Merge**
    - Implement `mergePullRequest`, the merge bar, method menu and confirmation (§6.6), with tests for when merging is allowed.
 7. **Slice 7 — Search & Account Help**

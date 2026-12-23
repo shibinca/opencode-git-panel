@@ -38,9 +38,11 @@ type Selected = {
   diff?: Load<{ document: DiffDocument; omittedFiles: number }>
   /** Set for a moment to scroll down to the comment box. */
   showComments?: boolean
+  /** The user's comment that is open in the comment box. Without one, the box holds a new comment. */
+  editing?: number
 }
 
-type SelectedIssue = { number: number; detail: Load<IssueDetail>; showComments?: boolean }
+type SelectedIssue = { number: number; detail: Load<IssueDetail>; showComments?: boolean; editing?: number }
 
 type DirectoryState = {
   /** Kept while the list reloads, so the header stays in place. */
@@ -72,6 +74,7 @@ export default plugin.defineWindow((ctx) => {
   const Composer = ctx.GetService("Composer")
   const System = ctx.GetService("System")
   const Toast = ctx.GetService("Toast")
+  const Dialog = ctx.GetService("Dialog")
   const Diff = ctx.GetService("Diff")
 
   const changed = ctx.CreateSignal()
@@ -79,11 +82,11 @@ export default plugin.defineWindow((ctx) => {
   /** Every prompt line the panel has added to a composer. */
   const suggestedPrompts = new Set<string>()
 
-  /** The comment box. It holds the draft of one item at a time; `drafts` keeps the others. */
+  /** The comment box. It holds one draft at a time; `drafts` keeps the others. */
   const commentEditor = ctx.CreateEditor()
   const drafts = new Map<string, string>()
   let activeDraft = ""
-  /** Items with a comment on its way to GitHub. */
+  /** Drafts and comments with a change on its way to GitHub. */
   const posting = new Set<string>()
 
   async function call<T>(directory: string, method: string, input: object): Promise<Load<T>> {
@@ -242,12 +245,13 @@ export default plugin.defineWindow((ctx) => {
     )
   }
 
-  /** Pull requests and issues never share a number. */
-  function draftKey(directory: string, number: number): string {
-    return `${directory}#${number}`
+  /** Each item has a draft for a new comment, and one for every comment being edited. */
+  function draftKey(directory: string, number: number, editing?: number): string {
+    // Pull requests and issues never share a number.
+    return editing ? `${directory}#${number}/${editing}` : `${directory}#${number}`
   }
 
-  /** Puts an item's draft in the comment box and keeps the previous one. */
+  /** Puts a draft in the comment box and keeps the previous one. */
   function showDraft(key: string) {
     if (activeDraft === key) return
     drafts.set(activeDraft, commentEditor.Text())
@@ -255,28 +259,94 @@ export default plugin.defineWindow((ctx) => {
     commentEditor.SetText(drafts.get(key) ?? "")
   }
 
-  function postComment(directory: string, state: DirectoryState, number: number) {
-    const key = draftKey(directory, number)
+  /** Ends an edit, if that comment is still open in the box, and brings back the new comment's draft. */
+  function closeEdit(directory: string, selected: Selected | SelectedIssue, id: number) {
+    const key = draftKey(directory, selected.number, id)
+    if (selected.editing === id) selected.editing = undefined
+    if (activeDraft === key) showDraft(draftKey(directory, selected.number))
+    drafts.delete(key)
+  }
+
+  /** Reloads the open item in place, so the page doesn't jump back to the top. */
+  async function reload(directory: string, state: DirectoryState, number: number) {
+    const { selectedIssue, selected } = state
+    if (selectedIssue?.number === number) await fetchIssue(directory, state, selectedIssue)
+    else if (selected?.number === number) await fetchDetail(directory, state, selected)
+  }
+
+  /** Runs one change to a comment. A failed change may still have reached GitHub, so it is never retried. */
+  async function changeComment(
+    directory: string,
+    state: DirectoryState,
+    change: { number: number; key: string; method: string; input: object; failure: string; onDone: () => void },
+  ) {
+    posting.add(change.key)
+    changed.Fire()
+    const result = await call<object>(directory, change.method, change.input)
+    if (result.tag === "ready") {
+      await reload(directory, state, change.number)
+      change.onDone()
+    } else if (result.tag === "error") {
+      Toast.Error(change.failure, `${result.message} Refresh before trying again, in case it went through.`)
+    }
+    posting.delete(change.key)
+    changed.Fire()
+  }
+
+  function submitComment(directory: string, state: DirectoryState, selected: Selected | SelectedIssue) {
+    const { number, editing } = selected
+    const key = draftKey(directory, number, editing)
     const body = commentEditor.Text().trim()
     if (!body || posting.has(key)) return
-    posting.add(key)
-    changed.Fire()
-    task.spawn(async () => {
-      const result = await call<object>(directory, "addComment", { number, body })
-      if (result.tag === "ready") {
-        drafts.delete(key)
-        if (activeDraft === key) commentEditor.SetText("")
-        // Reload in place, so the page doesn't jump back to the top.
-        const { selectedIssue, selected } = state
-        if (selectedIssue?.number === number) await fetchIssue(directory, state, selectedIssue)
-        else if (selected?.number === number) await fetchDetail(directory, state, selected)
-      } else if (result.tag === "error") {
-        // After a timeout the comment may exist, so never retry automatically.
-        Toast.Error("Could not post the comment", `${result.message} Refresh before trying again, in case it was posted.`)
-      }
-      posting.delete(key)
-      changed.Fire()
+    task.spawn(() =>
+      changeComment(directory, state, {
+        number,
+        key,
+        method: editing ? "updateComment" : "addComment",
+        input: editing ? { id: editing, body } : { number, body },
+        failure: editing ? "Could not save the comment" : "Could not post the comment",
+        onDone: () => {
+          if (editing) return closeEdit(directory, selected, editing)
+          drafts.delete(key)
+          if (activeDraft === key) commentEditor.SetText("")
+        },
+      }),
+    )
+  }
+
+  async function deleteComment(
+    directory: string,
+    state: DirectoryState,
+    selected: Selected | SelectedIssue,
+    id: number,
+    body: string,
+  ) {
+    const text = body.replace(/\s+/g, " ").trim()
+    const confirmed = await Dialog.ConfirmAsync({
+      title: "Delete this comment?",
+      body: `ΓÇ£${text.length > 120 ? `${text.slice(0, 120)}ΓÇª` : text}ΓÇ¥\n\nThis can't be undone.`,
+      confirmLabel: "Delete",
+      destructive: true,
     })
+    const key = draftKey(directory, selected.number, id)
+    if (!confirmed || posting.has(key)) return
+    await changeComment(directory, state, {
+      number: selected.number,
+      key,
+      method: "deleteComment",
+      input: { id },
+      failure: "Could not delete the comment",
+      onDone: () => closeEdit(directory, selected, id),
+    })
+  }
+
+  async function scrollToCommentBox(selected: Selected | SelectedIssue) {
+    selected.showComments = true
+    changed.Fire()
+    // The list scrolls when this changes, so reset it for the next click.
+    await task.wait(0.2)
+    selected.showComments = false
+    changed.Fire()
   }
 
   function conversationView(
@@ -288,21 +358,30 @@ export default plugin.defineWindow((ctx) => {
     summary: string[],
     version: number,
   ): UiNode {
+    const { number, editing } = selected
     return conversation(view, item, {
       summary,
       version,
       editor: commentEditor,
-      posting: posting.has(draftKey(directory, item.number)),
+      editing: editing !== undefined,
+      posting: posting.has(draftKey(directory, number, editing)),
+      isBusy: (id) => posting.has(draftKey(directory, number, id)),
       showComments: selected.showComments ?? false,
-      onShowComments: async () => {
-        selected.showComments = true
-        changed.Fire()
-        // The list scrolls when this changes, so reset it for the next click.
-        await task.wait(0.2)
-        selected.showComments = false
+      onShowComments: () => scrollToCommentBox(selected),
+      onSubmit: () => submitComment(directory, state, selected),
+      onCancelEdit: () => {
+        if (editing) closeEdit(directory, selected, editing)
         changed.Fire()
       },
-      onSubmit: () => postComment(directory, state, item.number),
+      onEdit: async (id, body) => {
+        const key = draftKey(directory, number, id)
+        // Keep an edit that was already started.
+        if (activeDraft !== key && !drafts.has(key)) drafts.set(key, body)
+        selected.editing = id
+        await scrollToCommentBox(selected)
+        commentEditor.Focus()
+      },
+      onDelete: (id, body) => deleteComment(directory, state, selected, id, body),
       onOpen: openUrl,
     })
   }
@@ -495,7 +574,7 @@ export default plugin.defineWindow((ctx) => {
       const version = changed.Version()
       const state = states.get(directory) ?? open(directory)
       const selected = state.selectedIssue ?? state.selected
-      if (selected) showDraft(draftKey(directory, selected.number))
+      if (selected) showDraft(draftKey(directory, selected.number, selected.editing))
       return view.Memo("panel", `${directory}:${version}:${selected ? commentEditor.Version() : ""}`, () =>
         ui.col({ w: "full", h: "full", fill: "bg-base" }, [
           header(view, {

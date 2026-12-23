@@ -127,6 +127,12 @@ export function summarizeChecks(checks: any[]): CheckSummary {
   return { state, ...summary }
 }
 
+/** `gh` gives a comment's REST ID only as the end of its URL: `ΓÇª#issuecomment-123`. */
+function ownCommentId(comment: any): number | undefined {
+  const id = comment.viewerDidAuthor && /#issuecomment-(\d+)$/.exec(comment.url)?.[1]
+  return id ? Number(id) : undefined
+}
+
 /** Merges conversation comments, reviews and inline comments, oldest first. */
 function parseComments(comments: any[], reviews: any[], inline: any[]): Comment[] {
   return [
@@ -137,6 +143,7 @@ function parseComments(comments: any[], reviews: any[], inline: any[]): Comment[
         author: login(comment.author),
         body: comment.body,
         createdAt: comment.createdAt,
+        ownId: ownCommentId(comment),
       })),
     ...reviews
       // Skip unsubmitted reviews, and empty ones that only group inline comments.
@@ -266,6 +273,18 @@ export async function addComment(cwd: string, number: number, body: string): Pro
   const repo = await getRepoInfo(cwd)
   const path = `repos/${repo.nameWithOwner}/issues/${number}/comments`
   await run("gh", ["api", "--method", "POST", "--hostname", repo.host, path, "-F", "body=@-"], cwd, body)
+}
+
+export async function updateComment(cwd: string, id: number, body: string): Promise<void> {
+  const repo = await getRepoInfo(cwd)
+  const path = `repos/${repo.nameWithOwner}/issues/comments/${id}`
+  await run("gh", ["api", "--method", "PATCH", "--hostname", repo.host, path, "-F", "body=@-"], cwd, body)
+}
+
+export async function deleteComment(cwd: string, id: number): Promise<void> {
+  const repo = await getRepoInfo(cwd)
+  const path = `repos/${repo.nameWithOwner}/issues/comments/${id}`
+  await run("gh", ["api", "--method", "DELETE", "--hostname", repo.host, path], cwd)
 }
 
 export async function getPullRequest(cwd: string, number: number): Promise<PullRequestDetail> {

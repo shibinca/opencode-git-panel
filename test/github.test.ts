@@ -142,7 +142,22 @@ describe("issues", () => {
       labels: [{ name: "bug" }],
       body: "They should be round.",
       assignees: [{ login: "hubot" }],
-      comments: [{ author: { login: "hubot" }, body: "On it", createdAt: "2026-01-02T00:00:00Z", isMinimized: false }],
+      comments: [
+        {
+          author: { login: "hubot" },
+          body: "On it",
+          createdAt: "2026-01-02T00:00:00Z",
+          url: `${base.url}#issuecomment-8004269043`,
+          viewerDidAuthor: true,
+        },
+        {
+          author: { login: "octocat" },
+          body: "Thanks",
+          createdAt: "2026-01-03T00:00:00Z",
+          url: `${base.url}#issuecomment-8004269044`,
+          viewerDidAuthor: false,
+        },
+      ],
     })
     expect(parseIssue(json)).toEqual({
       ...base,
@@ -150,7 +165,10 @@ describe("issues", () => {
       labels: ["bug"],
       body: "They should be round.",
       assignees: ["hubot"],
-      comments: [{ kind: "comment", author: "hubot", body: "On it", createdAt: "2026-01-02T00:00:00Z" }],
+      comments: [
+        { kind: "comment", author: "hubot", body: "On it", createdAt: "2026-01-02T00:00:00Z", ownId: 8004269043 },
+        { kind: "comment", author: "octocat", body: "Thanks", createdAt: "2026-01-03T00:00:00Z" },
+      ],
     })
   })
 })

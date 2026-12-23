@@ -312,9 +312,19 @@ export function pullRequestSummary(pr: PullRequestDetail): string[] {
 function commentCount(count: number): string {
   return count === 1 ? "1 comment" : `${count} comments`
 }
-function commentRow(view: View, comment: Comment, onOpen: (url: string) => void): UiNode {
+type CommentActions = {
+  /** Whether a change to this comment is on its way to GitHub. */
+  isBusy: (id: number) => boolean
+  onEdit: (id: number, body: string) => void
+  onDelete: (id: number, body: string) => void
+  onOpen: (url: string) => void
+}
+
+function commentRow(view: View, comment: Comment, actions: CommentActions): UiNode {
+  const { ownId, body } = comment
+  const disabled = ownId !== undefined && actions.isBusy(ownId)
   return ui.col({ w: "full", px: 16, py: 10, gap: 6 }, [
-    ui.row({ w: "full", gap: 8 }, [
+    ui.row({ w: "full", gap: 8, align: "center" }, [
       ui.text(`@${comment.author}`, { size: 12, weight: "semibold", color: "text-strong" }),
       ui.text(commentContext(comment), {
         grow: 1,
@@ -325,11 +335,76 @@ function commentRow(view: View, comment: Comment, onOpen: (url: string) => void)
         truncate: true,
       }),
       ui.text(relativeTime(comment.createdAt, Date.now()), { size: 12, color: "text-weaker" }),
+      ...(ownId === undefined
+        ? []
+        : [
+            ui.iconButton({
+              icon: "pencil-line",
+              label: "Edit comment",
+              variant: "ghost",
+              size: "small",
+              disabled,
+              onPress: view.Handler(() => actions.onEdit(ownId, body)),
+            }),
+            ui.iconButton({
+              icon: "trash",
+              label: "Delete comment",
+              variant: "ghost",
+              size: "small",
+              disabled,
+              onPress: view.Handler(() => actions.onDelete(ownId, body)),
+            }),
+          ]),
     ]),
-    comment.body.trim() ? markdown(view, comment.body, onOpen) : null,
+    body.trim() ? markdown(view, body, actions.onOpen) : null,
   ])
 }
 
+type CommentBoxProps = {
+  editor: Editor
+  /** The box holds one of the user's comments instead of a new one. */
+  editing: boolean
+  posting: boolean
+  onSubmit: () => void
+  onCancelEdit: () => void
+}
+function commentBox(view: View, props: CommentBoxProps): UiNode {
+  const { editor, editing, posting } = props
+  return ui.col({ w: "full", px: 16, py: 12, gap: 8 }, [
+    editing ? ui.text("Editing your comment", { size: 12, weight: "semibold", color: "text-strong" }) : null,
+    ui.field({
+      key: "comment",
+      editor,
+      label: editing ? "Edit comment" : "Comment",
+      placeholder: editing ? "Edit your commentΓÇª" : "Add a commentΓÇª",
+      multiline: true,
+      readOnly: posting,
+      w: "full",
+      minH: 64,
+      maxH: 200,
+      onSubmit: view.Handler(props.onSubmit),
+    }),
+    ui.row({ w: "full", gap: 8 }, [
+      ui.button({
+        text: editing ? "Save" : "Comment",
+        size: "small",
+        variant: "primary",
+        loading: posting,
+        disabled: !editor.Text().trim(),
+        onPress: view.Handler(props.onSubmit),
+      }),
+      editing
+        ? ui.button({
+            text: "Cancel",
+            size: "small",
+            variant: "ghost",
+            disabled: posting,
+            onPress: view.Handler(props.onCancelEdit),
+          })
+        : null,
+    ]),
+  ])
+}
 /**
  * The description, the comments and the comment box on one page, as on GitHub.
  * It is a single list, so only the rows in view are drawn.
@@ -337,16 +412,12 @@ function commentRow(view: View, comment: Comment, onOpen: (url: string) => void)
 export function conversation(
   view: View,
   item: { number: number; body: string; comments: Comment[] },
-  props: {
+  props: CommentBoxProps & CommentActions & {
     summary: string[]
     version: number
-    editor: Editor
-    posting: boolean
     /** Set for a moment to scroll down to the comment box. */
     showComments: boolean
     onShowComments: () => void
-    onSubmit: () => void
-    onOpen: (url: string) => void
   },
 ): UiNode {
   const { comments } = item
@@ -370,8 +441,8 @@ export function conversation(
 
   const row = (index: number) =>
     index === boxIndex
-      ? commentBox(view, props.editor, props.posting, props.onSubmit)
-      : commentRow(view, comments[index - 1], props.onOpen)
+      ? commentBox(view, props)
+      : commentRow(view, comments[index - 1], props)
 
   return ui.virtualList({
     key: `conversation-${item.number}`,
@@ -396,33 +467,6 @@ export function conversation(
     },
   })
 }
-function commentBox(view: View, editor: Editor, posting: boolean, onSubmit: () => void): UiNode {
-  return ui.col({ w: "full", px: 16, py: 12, gap: 8 }, [
-    ui.field({
-      key: "comment",
-      editor,
-      label: "Comment",
-      placeholder: "Add a comment…",
-      multiline: true,
-      readOnly: posting,
-      w: "full",
-      minH: 64,
-      maxH: 200,
-      onSubmit: view.Handler(onSubmit),
-    }),
-    ui.row({ w: "full" }, [
-      ui.button({
-        text: "Comment",
-        size: "small",
-        variant: "primary",
-        loading: posting,
-        disabled: !editor.Text().trim(),
-        onPress: view.Handler(onSubmit),
-      }),
-    ]),
-  ])
-}
-
 export function diffTab(diff: DiffDocument, omittedFiles: number): (UiNode | null)[] {
   return [
     omittedFiles > 0 ? message(`${omittedFiles} files are too large or too many to show here. Open the pull request in the browser to see them.`) : null,
