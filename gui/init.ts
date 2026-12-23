@@ -746,11 +746,23 @@ export default plugin.defineWindow((ctx) => {
     run: () => Layout.TogglePanel("main"),
   })
 
-  ctx.AddPanel({
-    id: "main",
+  // Opens the panel. Unlike the panel's own launcher, a menu item can show the shortcut.
+  ctx.AddMenuItem({
+    menu: "session.panel",
+    id: "open",
     title: "Git",
     description: "PRs and Issues",
     icon: "branch",
+    keybind: "git-panel.toggle",
+    opened: (sessionId) => Layout.PanelState("main", sessionId) !== "closed",
+    run: (sessionId) => Layout.OpenPanel("main", { sessionId }),
+  })
+
+  ctx.AddPanel({
+    id: "main",
+    title: "Git",
+    icon: "branch",
+    launcher: false,
     width: 420,
     render: (view, props) => {
       const { directory } = props
