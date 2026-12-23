@@ -127,7 +127,7 @@ export function summarizeChecks(checks: any[]): CheckSummary {
   return { state, ...summary }
 }
 
-/** `gh` gives a comment's REST ID only as the end of its URL: `ΓÇª#issuecomment-123`. */
+/** `gh` gives a comment's REST ID only as the end of its URL: `…#issuecomment-123`. */
 function ownCommentId(comment: any): number | undefined {
   const id = comment.viewerDidAuthor && /#issuecomment-(\d+)$/.exec(comment.url)?.[1]
   return id ? Number(id) : undefined

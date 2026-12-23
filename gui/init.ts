@@ -321,10 +321,13 @@ export default plugin.defineWindow((ctx) => {
     id: number,
     body: string,
   ) {
-    const text = body.replace(/\s+/g, " ").trim()
+    const words = body.trim().split(/\s+/)
+    // Also cut by length, as a link or a language without spaces can be one long word.
+    const start = words.slice(0, 6).join(" ").slice(0, 50)
+    const preview = start.length < words.join(" ").length ? `${start}…` : start
     const confirmed = await Dialog.ConfirmAsync({
       title: "Delete this comment?",
-      body: `ΓÇ£${text.length > 120 ? `${text.slice(0, 120)}ΓÇª` : text}ΓÇ¥\n\nThis can't be undone.`,
+      body: `“${preview}”\n\nThis can't be undone.`,
       confirmLabel: "Delete",
       destructive: true,
     })

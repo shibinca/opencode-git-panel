@@ -376,7 +376,7 @@ function commentBox(view: View, props: CommentBoxProps): UiNode {
       key: "comment",
       editor,
       label: editing ? "Edit comment" : "Comment",
-      placeholder: editing ? "Edit your commentΓÇª" : "Add a commentΓÇª",
+      placeholder: editing ? "Edit your comment…" : "Add a comment…",
       multiline: true,
       readOnly: posting,
       w: "full",
