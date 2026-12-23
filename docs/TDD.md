@@ -294,7 +294,7 @@ RPC ID: **`"git-panel"`**
 | Method | Input | Output | Notes |
 | --- | --- | --- | --- |
 | `getRepoInfo` | `{ force?: boolean }` | `{ repo: RepoInfo }` | Resolves canonical repo once (respecting `gh repo set-default` / `upstream` on forks). |
-| `listPullRequests` | `{ state?: "open" \| "closed" \| "merged" \| "all", query?: string, limit?: number, force?: boolean }` | `{ items: PullRequestSummary[], repo: RepoInfo }` | Uses single GraphQL query (~30 KB for 50 PRs). Defaults: `state: "open"`, `limit: 50`. |
+| `listPullRequests` | `{ state?: "open" \| "closed" \| "merged" \| "all", query?: string, limit?: number, force?: boolean }` | `{ items: PullRequestSummary[], repo: RepoInfo }` | Uses single GraphQL query (~30 KB for 50 PRs). Defaults: `state: "open"`. As built: returns the newest 20 plus `hasMore`, because load time grows with the number fetched (about 2-3s for 20 vs 3-5s for 50). |
 | `getPullRequest` | `{ number: number, force?: boolean }` | `{ detail: PullRequestDetail }` | Full PR body, detailed check counts, changed files, conversation & inline review comments. |
 | `getPullRequestDiff` | `{ number: number, force?: boolean }` | `{ diff: PullRequestDiff }` | Net unified diff (`gh pr diff <num>`, without `--patch`), truncated cleanly at a `diff --git ` file boundary if > 1.5 MiB. |
 | `listIssues` | `{ state?: "open" \| "closed" \| "all", query?: string, limit?: number, force?: boolean }` | `{ items: IssueSummary[], repo: RepoInfo, issuesDisabled: boolean }` | Defaults: `state: "open"`, `limit: 50`. Returns `issuesDisabled: true` + `items: []` if repo has Issues turned off. |

@@ -15,7 +15,8 @@ const repoCache = new Map<string, { repo: RepoInfo; expires: number }>()
 const LIST_QUERY = `
 query($owner: String!, $name: String!, $states: [PullRequestState!]) {
   repository(owner: $owner, name: $name) {
-    pullRequests(first: 50, states: $states, orderBy: { field: CREATED_AT, direction: DESC }) {
+    pullRequests(first: 20, states: $states, orderBy: { field: CREATED_AT, direction: DESC }) {
+      pageInfo { hasNextPage }
       nodes {
         number title state isDraft url author { login } headRefName baseRefName reviewDecision
         additions deletions changedFiles createdAt updatedAt
@@ -71,13 +72,15 @@ function checkState(state: string | undefined): CheckState {
   return "failure"
 }
 
-export function parsePullRequestList(json: string): PullRequestSummary[] {
-  return JSON.parse(json).data.repository.pullRequests.nodes.map((node: any) => ({
+export function parsePullRequestList(json: string): Omit<PullRequestList, "repo"> {
+  const { nodes, pageInfo } = JSON.parse(json).data.repository.pullRequests
+  const items = nodes.map((node: any): PullRequestSummary => ({
     ...parseBase(node),
     labels: node.labels.nodes.map((label: any) => label.name),
     checkState: checkState(node.commits.nodes[0]?.commit.statusCheckRollup?.state),
     commentCount: node.comments.totalCount,
   }))
+  return { items, hasMore: pageInfo.hasNextPage }
 }
 
 /** Counts both kinds of check: `CheckRun` (status and conclusion) and `StatusContext` (state). */
@@ -125,7 +128,7 @@ export async function listPullRequests(cwd: string, state: PullRequestFilter, fo
   const args = ["api", "graphql", "--hostname", repo.host, "-f", `owner=${owner}`, "-f", `name=${name}`]
   if (state !== "all") args.push("-f", `states[]=${state.toUpperCase()}`)
   const json = await run("gh", [...args, "-f", `query=${LIST_QUERY}`], cwd)
-  return { repo, items: parsePullRequestList(json) }
+  return { repo, ...parsePullRequestList(json) }
 }
 
 export async function getPullRequest(cwd: string, number: number): Promise<PullRequestDetail> {

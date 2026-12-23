@@ -23,7 +23,6 @@ type RpcBody<T> = { output?: T; type?: string; message?: string }
 
 // The server allows 25 seconds per command and runs up to three in a row.
 const RPC_TIMEOUT_SECONDS = 90
-const LIST_LIMIT = 50
 
 export default plugin.defineWindow((ctx) => {
   const Server = ctx.GetService("Server")
@@ -124,7 +123,7 @@ export default plugin.defineWindow((ctx) => {
       }),
       list.tag === "loading" ? message("Loading pull requests…") : null,
       list.tag === "error" ? message(list.message) : null,
-      list.tag === "ready" && list.value.items.length >= LIST_LIMIT ? message(`Showing the newest ${LIST_LIMIT}.`) : null,
+      list.tag === "ready" && list.value.hasMore ? message(`Showing the newest ${list.value.items.length}.`) : null,
       list.tag === "ready"
         ? pullRequestList(view, {
             items: list.value.items,

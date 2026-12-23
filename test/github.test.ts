@@ -54,10 +54,11 @@ describe("pull requests", () => {
       labels: { nodes: [{ name: "bug" }] },
       commits: { nodes: [{ commit: { statusCheckRollup: null } }] },
     }
-    const json = JSON.stringify({ data: { repository: { pullRequests: { nodes: [node] } } } })
-    expect(parsePullRequestList(json)).toEqual([
-      { ...base, author: "ghost", reviewDecision: "", labels: ["bug"], checkState: "none", commentCount: 3 },
-    ])
+    const json = JSON.stringify({ data: { repository: { pullRequests: { pageInfo: { hasNextPage: true }, nodes: [node] } } } })
+    expect(parsePullRequestList(json)).toEqual({
+      items: [{ ...base, author: "ghost", reviewDecision: "", labels: ["bug"], checkState: "none", commentCount: 3 }],
+      hasMore: true,
+    })
   })
 
   test("parses details", () => {

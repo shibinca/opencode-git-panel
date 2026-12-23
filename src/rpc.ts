@@ -27,8 +27,8 @@ export const GitPanelRpc = Rpc.define({
       },
       output: {
         type: "object",
-        properties: { repo: { type: "object" }, items: { type: "array" } },
-        required: ["repo", "items"],
+        properties: { repo: { type: "object" }, items: { type: "array" }, hasMore: { type: "boolean" } },
+        required: ["repo", "items", "hasMore"],
       },
       errors,
     },

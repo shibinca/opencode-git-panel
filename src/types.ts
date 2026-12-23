@@ -62,7 +62,10 @@ export interface PullRequestDetail extends PullRequestBase {
 
 export interface PullRequestList {
   repo: RepoInfo
+  /** The newest pull requests. */
   items: PullRequestSummary[]
+  /** There are older ones that are not in `items`. */
+  hasMore: boolean
 }
 
 export type ErrorCode = "not_a_git_repo" | "cli_not_found" | "not_authenticated" | "not_found" | "command_failed"
