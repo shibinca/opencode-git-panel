@@ -1,28 +1,19 @@
 import plugin from "@opencode/plugin"
 import ui from "@opencode/ui"
-import type { RepoInfo } from "../src/types"
+import type { PullRequestDetail, PullRequestFilter, PullRequestList, RepoInfo } from "../src/types"
+import { isWebUrl, pullRequestNote, reviewPrompt } from "./format"
+import { filterBar, header, message, pullRequestDetail, pullRequestList } from "./views"
 
-type State = { tag: "loading" } | { tag: "ready"; repo: RepoInfo } | { tag: "error"; message: string }
+type Load<T> = { tag: "loading" } | { tag: "ready"; value: T } | { tag: "error"; message: string }
 
-// Spike only: proves that ui.diffView renders a patch. Replaced by real PR diffs in Slice 3.
-const SAMPLE_PATCH = `diff --git a/hello.ts b/hello.ts
-index 1111111..2222222 100644
---- a/hello.ts
-+++ b/hello.ts
-@@ -1,3 +1,3 @@
- export function hello(name: string) {
--  return "Hello " + name
-+  return \`Hello, \${name}!\`
- }
-diff --git a/notes.md b/notes.md
-new file mode 100644
-index 0000000..3333333
---- /dev/null
-+++ b/notes.md
-@@ -0,0 +1,2 @@
-+# Notes
-+A second file, to check the file list.
-`
+type DirectoryState = {
+  /** Kept while the list reloads, so the header stays in place. */
+  repo?: RepoInfo
+  filter: PullRequestFilter
+  list: Load<PullRequestList>
+  /** The open pull request. Without one, the panel shows the list. */
+  selected?: { number: number; detail: Load<PullRequestDetail> }
+}
 
 /**
  * The raw body of an RPC call: `{ output }` on success, or `{ type, message }` for an RPC error.
@@ -30,84 +21,149 @@ index 0000000..3333333
  */
 type RpcBody<T> = { output?: T; type?: string; message?: string }
 
-function errorMessage(res: ServerResponse<RpcBody<unknown>>): string {
-  return res.json?.message ?? res.error ?? `Request failed (${res.status})`
-}
+// The server allows 25 seconds per command and runs up to three in a row.
+const RPC_TIMEOUT_SECONDS = 90
+const LIST_LIMIT = 50
 
 export default plugin.defineWindow((ctx) => {
   const Server = ctx.GetService("Server")
   const Layout = ctx.GetService("Layout")
   const Composer = ctx.GetService("Composer")
+  const System = ctx.GetService("System")
   const Toast = ctx.GetService("Toast")
-  const sampleDiff = ctx.GetService("Diff").FromPatch(SAMPLE_PATCH)
 
   const changed = ctx.CreateSignal()
-  const states = new Map<string, State>()
+  const states = new Map<string, DirectoryState>()
 
-  async function callRepoInfo(directory: string) {
-    const call = () =>
-      Server.RpcAsync<RpcBody<{ repo: RepoInfo }>>("git-panel", "getRepoInfo", {}, { directory, timeout: 60 })
-    let res = await call()
-    // The server part is still loading the first time a folder is used.
-    for (let retry = 0; retry < 5 && res.json?.type === "rpc.unavailable"; retry++) {
-      await task.wait(1)
-      res = await call()
-    }
-    return res
-  }
-
-  async function load(directory: string, loading: State) {
-    let next: State
+  async function call<T>(directory: string, method: string, input: object): Promise<Load<T>> {
+    const send = () =>
+      Server.RpcAsync<RpcBody<T>>("git-panel", method, input, { directory, timeout: RPC_TIMEOUT_SECONDS })
     try {
-      const res = await callRepoInfo(directory)
-      const repo = res.ok ? res.json?.output?.repo : undefined
-      next = repo ? { tag: "ready", repo } : { tag: "error", message: errorMessage(res) }
+      let res = await send()
+      // The server part is still loading the first time a folder is used.
+      for (let retry = 0; retry < 5 && res.json?.type === "rpc.unavailable"; retry++) {
+        await task.wait(1)
+        res = await send()
+      }
+      if (res.ok && res.json?.output) return { tag: "ready", value: res.json.output }
+      return { tag: "error", message: res.json?.message ?? res.error ?? `Request failed (${res.status})` }
     } catch (error) {
-      next = { tag: "error", message: String(error) }
+      return { tag: "error", message: String(error) }
     }
-    // A newer load replaced this one, so drop its result.
-    if (states.get(directory) !== loading) return
-    states.set(directory, next)
-    changed.Fire()
   }
 
-  function start(directory: string): State {
-    const loading: State = { tag: "loading" }
-    states.set(directory, loading)
-    task.spawn(() => load(directory, loading))
-    return loading
+  function loadList(directory: string, state: DirectoryState, force = false) {
+    const loading: Load<PullRequestList> = { tag: "loading" }
+    state.list = loading
+    task.spawn(async () => {
+      const list = await call<PullRequestList>(directory, "listPullRequests", { state: state.filter, force })
+      // A newer load replaced this one, so drop its result.
+      if (state.list !== loading) return
+      state.list = list
+      if (list.tag === "ready") state.repo = list.value.repo
+      changed.Fire()
+    })
   }
 
-  // Load again after a reconnect, so an offline error doesn't stick.
+  function loadDetail(directory: string, state: DirectoryState, number: number) {
+    const selected: NonNullable<DirectoryState["selected"]> = { number, detail: { tag: "loading" } }
+    state.selected = selected
+    task.spawn(async () => {
+      const result = await call<{ detail: PullRequestDetail }>(directory, "getPullRequest", { number })
+      if (state.selected !== selected) return
+      selected.detail = result.tag === "ready" ? { tag: "ready", value: result.value.detail } : result
+      changed.Fire()
+    })
+  }
+
+  function open(directory: string): DirectoryState {
+    const state: DirectoryState = { filter: "open", list: { tag: "loading" } }
+    states.set(directory, state)
+    loadList(directory, state)
+    return state
+  }
+
+  // Retry what failed while the server was unreachable.
   Server.Connected.Connect((connected) => {
     if (!connected) return
-    states.clear()
+    states.forEach((state, directory) => {
+      if (state.list.tag === "error") loadList(directory, state)
+      if (state.selected?.detail.tag === "error") loadDetail(directory, state, state.selected.number)
+    })
     changed.Fire()
   })
 
-  function attachTestNote(repo: RepoInfo) {
+  function openUrl(url: string) {
+    if (isWebUrl(url)) System.OpenExternal(url)
+    else Toast.Info("Only web links can be opened")
+  }
+
+  function attach(repo: RepoInfo, pr: PullRequestDetail, prompt?: string) {
+    const isEmpty = !Composer.Text().trim()
     const id = Composer.AttachNote({
-      title: `Git Panel test: ${repo.nameWithOwner}`,
-      text: `Test note from Git Panel for ${repo.nameWithOwner}.`,
-      href: repo.url,
+      title: `PR #${pr.number}: ${pr.title}`,
+      text: pullRequestNote(repo, pr),
+      href: pr.url,
     })
     if (!id) {
-      Toast.Error("Could not attach the note", "Open a session with a composer first.")
+      Toast.Error("Could not attach the pull request", "Open a session with a composer first.")
       return
     }
+    // Never mix the prompt into something the user is already writing.
+    if (prompt && isEmpty) Composer.InsertText(prompt)
     Composer.Focus()
   }
 
-  function repoView(view: View, repo: RepoInfo): UiNode {
-    return ui.col({ w: "full", gap: 12 }, [
-      ui.text(repo.nameWithOwner, { size: 16, weight: "semibold", color: "text-strong", selectable: true }),
-      ui.text(`${repo.host} · ${repo.isPrivate ? "private" : "public"} · on ${repo.currentBranch ?? "detached HEAD"}`, {
-        color: "text-weak",
+  function listView(view: View, directory: string, state: DirectoryState, version: number): (UiNode | null)[] {
+    const { list } = state
+    return [
+      filterBar(view, state.filter, (filter) => {
+        state.filter = filter
+        loadList(directory, state)
+        changed.Fire()
       }),
-      ui.button({ text: "Attach test note", size: "small", onPress: view.Handler(() => attachTestNote(repo)) }),
-      ui.text("Sample diff", { size: 12, color: "text-weak" }),
-      ui.diffView({ diff: sampleDiff, mode: "unified", list: true, w: "full", h: 320 }),
-    ])
+      list.tag === "loading" ? message("Loading pull requests…") : null,
+      list.tag === "error" ? message(list.message) : null,
+      list.tag === "ready" && list.value.items.length >= LIST_LIMIT ? message(`Showing the newest ${LIST_LIMIT}.`) : null,
+      list.tag === "ready"
+        ? pullRequestList(view, {
+            items: list.value.items,
+            filter: state.filter,
+            version,
+            onSelect: (number) => {
+              loadDetail(directory, state, number)
+              changed.Fire()
+            },
+          })
+        : null,
+    ]
+  }
+
+  function detailView(view: View, state: DirectoryState, detail: Load<PullRequestDetail>): (UiNode | null)[] {
+    const { repo } = state
+    return [
+      ui.row({ w: "full", px: 16, pb: 8 }, [
+        ui.button({
+          text: "Back",
+          icon: "arrow-left",
+          size: "small",
+          variant: "ghost",
+          onPress: view.Handler(() => {
+            state.selected = undefined
+            changed.Fire()
+          }),
+        }),
+      ]),
+      detail.tag === "loading" ? message("Loading pull request…") : null,
+      detail.tag === "error" ? message(detail.message) : null,
+      detail.tag === "ready" && repo
+        ? pullRequestDetail(view, detail.value, {
+            onAttach: () => attach(repo, detail.value),
+            onReview: () => attach(repo, detail.value, reviewPrompt(repo, detail.value)),
+            onOpen: openUrl,
+          })
+        : null,
+    ]
   }
 
   ctx.AddCommand({
@@ -125,21 +181,21 @@ export default plugin.defineWindow((ctx) => {
     render: (view, props) => {
       const { directory } = props
       const version = changed.Version()
-      const state = states.get(directory) ?? start(directory)
-      return view.Memo("panel", `${directory}:${state.tag}:${version}`, () =>
-        ui.col({ w: "full", h: "full", pad: 16, gap: 12, fill: "bg-base", scrollY: true }, [
-          ui.button({
-            text: "Refresh",
-            size: "small",
-            loading: state.tag === "loading",
-            onPress: view.Handler(() => {
-              start(directory)
+      const state = states.get(directory) ?? open(directory)
+      const { selected } = state
+      return view.Memo("panel", `${directory}:${version}`, () =>
+        ui.col({ w: "full", h: "full", fill: "bg-base" }, [
+          header(view, {
+            repo: state.repo,
+            loading: (selected?.detail ?? state.list).tag === "loading",
+            onRefresh: () => {
+              if (selected) loadDetail(directory, state, selected.number)
+              else loadList(directory, state, true)
               changed.Fire()
-            }),
+            },
+            onOpen: openUrl,
           }),
-          state.tag === "loading" ? ui.text("Loading repository…", { color: "text-weak" }) : null,
-          state.tag === "error" ? ui.text(state.message, { wrap: true, selectable: true }) : null,
-          state.tag === "ready" ? repoView(view, state.repo) : null,
+          ...(selected ? detailView(view, state, selected.detail) : listView(view, directory, state, version)),
         ]),
       )
     },

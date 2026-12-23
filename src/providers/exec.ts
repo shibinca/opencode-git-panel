@@ -16,6 +16,8 @@ export function classifyError(stderr: string): GitPanelError {
     return new GitPanelError("not_a_git_repo", "This folder is not a Git repository.")
   if (/gh auth login|not logged into any|HTTP 401/i.test(stderr))
     return new GitPanelError("not_authenticated", "Run `gh auth login` in your terminal, then click Refresh.")
+  if (/Could not resolve to a PullRequest/i.test(stderr))
+    return new GitPanelError("not_found", "This pull request does not exist.")
   return new GitPanelError("command_failed", stderr.trim().slice(0, 500) || "The command failed.")
 }
 

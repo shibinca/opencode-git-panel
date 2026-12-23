@@ -6,34 +6,44 @@ const errors = {
   not_a_git_repo: noData,
   cli_not_found: noData,
   not_authenticated: noData,
+  not_found: noData,
   command_failed: noData,
 } as const
 
+// Outputs are only checked at the top level. `types.ts` describes their full shape.
 export const GitPanelRpc = Rpc.define({
   id: "git-panel",
   methods: {
-    getRepoInfo: {
-      input: { type: "object", additionalProperties: false },
-      output: {
+    /** Returns `PullRequestList`. */
+    listPullRequests: {
+      input: {
         type: "object",
         properties: {
-          repo: {
-            type: "object",
-            properties: {
-              host: { type: "string" },
-              nameWithOwner: { type: "string" },
-              url: { type: "string" },
-              defaultBranch: { type: "string" },
-              currentBranch: { type: "string" },
-              isPrivate: { type: "boolean" },
-              issuesEnabled: { type: "boolean" },
-            },
-            required: ["host", "nameWithOwner", "url", "defaultBranch", "isPrivate", "issuesEnabled"],
-            additionalProperties: false,
-          },
+          state: { type: "string", enum: ["open", "closed", "merged", "all"] },
+          force: { type: "boolean" },
         },
-        required: ["repo"],
+        required: ["state"],
         additionalProperties: false,
+      },
+      output: {
+        type: "object",
+        properties: { repo: { type: "object" }, items: { type: "array" } },
+        required: ["repo", "items"],
+      },
+      errors,
+    },
+    /** Returns `{ detail: PullRequestDetail }`. */
+    getPullRequest: {
+      input: {
+        type: "object",
+        properties: { number: { type: "integer", minimum: 1 } },
+        required: ["number"],
+        additionalProperties: false,
+      },
+      output: {
+        type: "object",
+        properties: { detail: { type: "object" } },
+        required: ["detail"],
       },
       errors,
     },
