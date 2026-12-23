@@ -1,30 +1,40 @@
 # opencode-git-panel
 
-> **Status: In development** — Currently in early implementation. Features listed below describe the planned v1 design documented in [`docs/TDD.md`](docs/TDD.md).
+An **OpenCode V2 Desktop** side panel for your repository's GitHub **pull requests** and **issues**: read them, comment, view diffs, merge, and send them to your OpenCode session.
 
-An **OpenCode V2 Desktop** side-panel plugin for browsing and inspecting a project's **Pull Requests**, **Issues**, **comments**, and **unified diffs**, and sending them to your active OpenCode session as structured context.
+> **Early release.** The OpenCode Desktop plugin API is experimental, so an OpenCode update may break the panel.
 
-Built with a **Server + RPC + Desktop GUI** architecture — powered by the GitHub CLI (`gh`) in v1, with GitLab (`glab`) and other Git forges planned.
+## Features
 
-## Planned Features (v1)
+- **Finds your repository** from the active session, including subfolders and worktrees. On forks it follows `gh repo set-default`, and otherwise prefers `upstream`.
+- **Pull requests**: list open, closed, merged or all, with review and check status. Open one to see its description, check counts, comments (including reviews and inline code comments) and unified diff.
+- **Issues**: list open, closed or all, and read descriptions, assignees, labels and comments.
+- **Comments**: add comments to pull requests and issues, and edit or delete your own.
+- **Merge**: merge commit, squash or rebase, as the repository allows, after a confirmation.
+- **Send to OpenCode**: attach a pull request or issue to the composer as context marked untrusted, with a suggested prompt. It is never sent for you.
+- **No token setup**: uses your existing `gh` login.
 
-- **Automatic repository detection**: Detects the active session's Git repository automatically (respecting `gh repo set-default` / `upstream` on forks, including subfolders and worktrees).
-- **Pull Requests**:
-  - Fast PR listing (`Open`, `Closed`, `Merged`, `All`) with search and overall CI rollup indicator.
-  - Inspect metadata, labels, review decision, detailed CI check counts, Markdown description, and conversation & inline code review comments.
-  - Built-in OpenCode Desktop unified diff viewer (`Diff.FromPatch` → `ui.diffView`).
-- **Issues**:
-  - List and filter Issues (`Open`, `Closed`, `All`) with search, plus clean handling when Issues are disabled on a repo.
-  - Inspect metadata, labels, assignees, Markdown description, and comments.
-- **Send to OpenCode**:
-  - Attach any PR or Issue into the active session composer as an explicitly quoted untrusted context note (`Composer.AttachNote`) — never auto-sent.
-- **Zero token setup**: Uses your existing local `gh` authentication (`gh auth login` / `gh auth switch`).
+### Current limits
+
+- GitHub only.
+- Lists show the newest 20 items.
+- Very large diffs are shown in part, or not at all.
 
 ## Requirements
 
 - **OpenCode V2** (`2.6.7+`) and **OpenCode Desktop** (GUI contract `1.22+`)
 - **[GitHub CLI (`gh`)](https://cli.github.com/)** installed on `PATH` and authenticated (`gh auth status`)
 - **Git** installed on `PATH`
+
+## Install
+
+```sh
+opencode plugin add opencode-git-panel@latest
+```
+
+OpenCode Desktop asks you to approve the plugin before it first runs. With `@latest`, OpenCode installs new versions automatically.
+
+Open the **Git** side panel from a session's side region `+` menu, or press `Mod+Shift+G` (`Git Panel: Toggle panel`).
 
 ## Local Development Setup
 
@@ -33,7 +43,7 @@ Built with a **Server + RPC + Desktop GUI** architecture — powered by the GitH
    bun install
    ```
 
-2. Add this local folder to the `plugins` array in your global OpenCode config (`~/.config/opencode/opencode.json`):
+2. Add this local folder to the `plugins` array in your global OpenCode config (`~/.config/opencode/opencode.json`), in place of the npm package if you installed it:
    ```json
    {
      "plugins": [
@@ -47,8 +57,6 @@ Built with a **Server + RPC + Desktop GUI** architecture — powered by the GitH
    & "$env:LOCALAPPDATA\Programs\ai.opencode.desktop\opencode-desktop.exe" --plugin-hot
    ```
    *(To inspect loaded plugins and contributions, run with `--plugin-index` instead.)*
-
-4. Open the **Git** side panel from a session's side region `+` menu or press `Mod+Shift+G` (`Git Panel: Toggle panel`).
 
 ## Scripts
 
@@ -67,8 +75,10 @@ bun test                # Run unit tests
 
 ## Roadmap
 
-- **v1**: GitHub PRs, Issues, Comments, Native Unified Diffs, sending them to OpenCode, adding comments, and merging PRs
-- **v2+**: Comments on diff lines sent to OpenCode, split diff mode, fork repo switcher, GitLab (`glab`) provider, more write actions (review, inline replies, create issue, checkout PR branch), and optional OpenCode agent tools
+- Search for pull requests and issues
+- Comments on diff lines sent to OpenCode, split diff mode, fork repository switcher
+- GitLab (`glab`) support
+- More write actions (review, inline replies, create issue, check out a PR branch) and optional agent tools
 
 ## License
 
