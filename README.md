@@ -9,6 +9,7 @@ An **OpenCode V2 Desktop** side panel for your repository's GitHub **pull reques
 - **Finds your repository** from the active session, including subfolders and worktrees. On forks it follows `gh repo set-default`, and otherwise prefers `upstream`.
 - **Pull requests**: list open, closed, merged or all, with review and check status. Open one to see its description, check counts, comments (including reviews and inline code comments) and unified diff.
 - **Issues**: list open, closed or all, and read descriptions, assignees, labels and comments.
+- **Search**: find pull requests and issues of any age in the repository, with GitHub's search terms such as `author:` and `label:`.
 - **Comments**: add comments to pull requests and issues, and edit or delete your own.
 - **Merge**: merge commit, squash or rebase, as the repository allows, after a confirmation.
 - **Send to OpenCode**: attach a pull request or issue to the composer as context marked untrusted, with a suggested prompt. It is never sent for you.
@@ -17,7 +18,7 @@ An **OpenCode V2 Desktop** side panel for your repository's GitHub **pull reques
 ### Current limits
 
 - GitHub only.
-- Lists show the newest 20 items.
+- Lists and searches show up to 20 items.
 - Very large diffs are shown in part, or not at all.
 
 ## Requirements
@@ -34,7 +35,7 @@ opencode plugin add opencode-git-panel@latest
 
 OpenCode Desktop asks you to approve the plugin before it first runs. With `@latest`, OpenCode installs new versions automatically.
 
-Open the **Git** side panel from a session's side region `+` menu, or press `Mod+Shift+G` (`Git Panel: Toggle panel`).
+Open the **Git** side panel from a session's side region `+` menu, or press `Ctrl+Shift+H` (`Cmd+Shift+H` on a Mac).
 
 ## Local Development Setup
 
@@ -75,10 +76,9 @@ bun test                # Run unit tests
 
 ## Roadmap
 
-- Search for pull requests and issues
 - Comments on diff lines sent to OpenCode, split diff mode, fork repository switcher
 - GitLab (`glab`) support
-- More write actions (review, inline replies, create issue, check out a PR branch) and optional agent tools
+- More write actions (review, inline replies, close and reopen, draft and ready for review, create issue, check out a PR branch) and optional agent tools
 
 ## License
 
