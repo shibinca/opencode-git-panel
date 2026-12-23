@@ -455,7 +455,7 @@ Match real captured `gh` stderr strings (saved under `test/fixtures/`):
 - The user's own conversation comments have **Edit** and **Delete** icons. Edit opens the text in the same box with **Save** and **Cancel**, and the draft of a new comment comes back afterwards. Delete asks first, showing the start of the comment.
 
 ### 6.6 Merging (Slice 6)
-- **Placement**: the last button in the row with **Review in OpenCode**, shown only for open PRs when the user has write access (`WRITE`, `MAINTAIN` or `ADMIN`).
+- **Placement**: between **Review in OpenCode** and **Open in Browser**, shown only for open PRs when the user has write access (`WRITE`, `MAINTAIN` or `ADMIN`).
 - **Look**: a soft green tint from the theme (`status-success-bg` fill with `status-success` text), the size of the buttons beside it, so it is noticeable but calm in light and dark themes. Never a hard-coded colour.
 - **Method**: the button shows the method, and a small arrow opens a menu with the allowed ones: **Merge PR** (a merge commit), **Squash & Merge**, **Rebase & Merge**. The user's GitHub default for the repository is preselected.
 - **Confirmation**: every merge asks first, showing the PR, the method and the target branch.
