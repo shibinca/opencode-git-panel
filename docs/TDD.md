@@ -1,6 +1,6 @@
 # Technical Design Document: `opencode-git-panel`
 
-- **Status**: Slices 1-6 built. Search and account help remain for v1.
+- **Status**: Slices 1-7 built. v1 is complete.
 - **Target Platform**: OpenCode V2 (`@opencode/plugin` pinned to `2.6.6`, OpenCode Desktop GUI Contract `1.22`)
 - **Location**: `C:\shibin\projects\opencode-git-panel`
 - **Primary Forge (v1)**: GitHub via local `gh` CLI (`2.87+`)
@@ -35,7 +35,7 @@
 ### 1.2 Non-Goals (Deferred to v2+)
 - **Split diff mode**: v1 ships **unified diff only** (`ui.diffView({ diff, mode: "unified" })`), which fits comfortably in a 420pt side panel without requiring a separate file picker or widening the panel via `isWide`.
 - Fork repo switcher (v1 defaults to `gh repo set-default` / `upstream`).
-- Other write operations on GitHub: replying to a line of code, submitting reviews or approvals, editing or deleting review summaries and inline comments, closing or reopening, creating issues, and checking out branches.
+- Other write operations on GitHub: replying to a line of code, submitting reviews or approvals, editing or deleting review summaries and inline comments, closing or reopening, marking a PR as draft or ready for review, creating issues, and checking out branches.
 - Merge extras: auto-merge, admin override, and editing the commit message.
 - Commenting on diff lines and sending those comments to OpenCode. Desktop's `Comments.Add` can attach a line comment to the composer, but `ui.diffView` offers no way to pick a line in a diff made with `Diff.FromPatch`. Revisit when Desktop adds that, rather than building our own diff view.
 - Cross-repository global inbox across unrelated projects.
@@ -159,7 +159,7 @@ name = "Git Panel"
 version = "0.1.0"
 contract = "1.22"
 entry = "init.ts"
-description = "Browse repository pull requests, issues, comments, and diffs in a session side panel."
+description = "GitHub PRs and Issues in a side panel."
 capabilities = ["server-rpc"]
 
 [[stores]]
@@ -335,7 +335,7 @@ The forge-neutral RPC contract (`src/rpc.ts`) already decouples the GUI from Git
 
 ### 5.2 Repository & Fork Resolution (`src/providers/detect.ts`)
 To prevent mismatches on forks where `origin` is the user's fork and `upstream` is the base repo:
-1. Verify git repo via `git rev-parse --show-toplevel`. If non-zero → throw `not_a_git_repo`. Read the current branch separately with `git branch --show-current` (best effort; also works before the first commit, and is empty on a detached HEAD).
+1. `gh repo view` reports a folder outside any Git repo, which becomes `not_a_git_repo`. Read the current branch while a list loads, with `git branch --show-current` (best effort; also works before the first commit, and is empty on a detached HEAD).
 2. Inspect local remotes (`git remote -v`) only to detect non-GitHub forges (e.g. `gitlab.com`) or missing remotes cleanly.
 3. Let **`gh repo view --json nameWithOwner,url,defaultBranchRef,isPrivate,hasIssuesEnabled`** resolve the canonical repository in `cwd`:
    - `gh` natively honors `gh repo set-default` and defaults to `upstream` on forks.
@@ -376,7 +376,7 @@ Match real captured `gh` stderr strings (saved under `test/fixtures/`):
 
 ### 5.5 Caching & Timeouts
 
-> **As built in Slice 2:** only the repo lookup is cached (60s, in `src/providers/github.ts`), because every call needs it. The GUI keeps loaded lists in memory, so there is no `src/cache.ts`. Add the caching below only if it proves necessary.
+> **As built in Slice 2:** only the repo lookup is cached (5 minutes, in `src/providers/github.ts`), because every call needs it and it takes longer than loading a list. **Refresh** skips the cache. Coming back to a list older than 30 seconds, or after changing something on GitHub, reloads it while the old one stays on screen. A spinner replaces the **Refresh** icon while anything loads. The GUI keeps loaded lists in memory, so there is no `src/cache.ts`. Add the caching below only if it proves necessary.
 
 - Omitted in Slice 1 (Spike). Added once PR listing is wired up as a simple in-memory TTL `Map` keyed by `(directory, method, paramsHash)`:
   - `getRepoInfo`: 60s TTL
@@ -394,11 +394,11 @@ Match real captured `gh` stderr strings (saved under `test/fixtures/`):
 
 ### 6.1 Contributions (`gui/init.ts`)
 1. **Side Panel (`ctx.AddPanel`)**:
-   - `id: "main"`, `title: "Git"`, `icon: "branch"` *(verified host icon name; not `git-branch`)*, `width: 420`, `launcher: true`.
+   - `id: "main"`, `title: "Git"`, `description: "PRs and Issues"`, `icon: "branch"` *(verified host icon name; not `git-branch`)*, `width: 420`, `launcher: true`.
    - `tabTitle(sessionId)`: shows `"Git"` (or `"Git (N)"` when open PR count is cached for that session's directory).
    - `render(view, props)`: synchronous, wrapped in `view.Memo`, reading `props.directory`, `props.sessionId`, `props.active`, `props.width`, `props.height`.
 2. **Commands (`ctx.AddCommand`)**:
-   - `id: "toggle"`, `title: "Git Panel: Toggle panel"`, `bind: "mod+shift+g"`, `run: () => Layout.TogglePanel("main")`.
+   - `id: "toggle"`, `title: "Git Panel: Toggle panel"`, `bind: "mod+shift+h"` (Desktop already uses `mod+shift+g` and `mod+alt+g`), `editable: true`, `run: () => Layout.TogglePanel("main")`.
    - `id: "refresh"`, `title: "Git Panel: Refresh current repository"`, `run: () => refreshActiveDirectory()`.
 
 ### 6.2 State & Reactivity (`gui/state.ts`)
@@ -420,7 +420,7 @@ Match real captured `gh` stderr strings (saved under `test/fixtures/`):
 - State filter (`ui.segmented`):
   - PRs: `Open` | `Closed` | `Merged` | `All`
   - Issues: `Open` | `Closed` | `All`
-- Search box (`ui.field` backed by `ctx.CreateEditor`)
+- Search box (`ui.field` backed by `ctx.CreateEditor`). Enter searches GitHub within the selected filter, and emptying the box brings the list back.
 - Virtualized list (`ui.virtualList`):
   - **PR Row**: `#123` + title, state/draft/review badges, overall CI rollup badge (`checkState`), `@author · head → base · +add/-del · commentCount · updated`, labels (up to 3 + `+N`).
   - **Issue Row**: `#45` + title, state badge, `@author · commentCount · updated`, labels (up to 3 + `+N`).
@@ -515,7 +515,7 @@ Build vertically in thin, verifiable end-to-end slices so the experimental GUI r
 7. **Slice 7 — Search & Account Help**
    - Add search for PRs and Issues (GraphQL `search` with `-f searchQuery=...`), which also reaches items older than the newest 20.
    - Add `repo_inaccessible` handling that suggests `gh auth switch`, using real `gh` fixtures.
-   - Optional, only if wanted: remember the last tab and filter (`Store.Value("preferences")`), and show the open PR count in `tabTitle`.
+   - Not built, only if wanted: remember the last tab and filter (`Store.Value("preferences")`), and show the open PR count in `tabTitle`.
 
 ---
 

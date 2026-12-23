@@ -28,6 +28,7 @@ import {
   pullRequestHeader,
   pullRequestList,
   pullRequestSummary,
+  searchField,
   sectionTabs,
 } from "./views"
 
@@ -49,19 +50,26 @@ type Selected = {
 
 type SelectedIssue = Pick<Selected, "number" | "showComments" | "editing" | "fetches"> & { detail: Load<IssueDetail> }
 
+type ListLoad = { time: number; pending: boolean }
+
 type DirectoryState = {
   /** Kept while the list reloads, so the header stays in place. */
   repo?: RepoInfo
   section: Section
   filter: PullRequestFilter
+  search: string
   list: Load<PullRequestList>
+  /** The latest load of the list. An older one drops its result. */
+  listLoad?: ListLoad
   /** The open pull request. Without one, the panel shows the list. */
   selected?: Selected
   /** The merge method the user picked. Without one, their GitHub default is used. */
   mergeMethod?: MergeMethod
   issueFilter: IssueFilter
+  issueSearch: string
   /** Loaded when the Issues section is first opened. */
   issues?: Load<IssueList>
+  issuesLoad?: ListLoad
   /** The open issue. Only set in the Issues section. */
   selectedIssue?: SelectedIssue
 }
@@ -75,8 +83,21 @@ type RpcBody<T> = { output?: T; type?: string; message?: string }
 /** How a reload ended. "failed" was already reported, and "skipped" means the item is no longer open or a newer reload took over. */
 type Reload = "ready" | "failed" | "skipped"
 
+/** Coming back to a list older than this reloads it. */
+const STALE_MS = 30_000
+
 // The server allows 25 seconds per command and runs up to three in a row.
 const RPC_TIMEOUT_SECONDS = 90
+
+/** Says that a list is cut short. Filtering a search can leave nothing to show, and then the list says so itself. */
+function moreMessage({ items, hasMore }: PullRequestList | IssueList, search: string): UiNode | null {
+  if (!hasMore || !items.length) return null
+  return message(
+    search
+      ? `Showing the first ${items.length} matches. Narrow the search to find others.`
+      : `Showing the newest ${items.length}. Search to find others.`,
+  )
+}
 
 export default plugin.defineWindow((ctx) => {
   const Server = ctx.GetService("Server")
@@ -117,14 +138,19 @@ export default plugin.defineWindow((ctx) => {
     }
   }
 
-  function loadList(directory: string, state: DirectoryState, force = false) {
-    const loading: Load<PullRequestList> = { tag: "loading" }
-    state.list = loading
+  /** A quiet load keeps the current list on screen until the new one arrives, and also if it fails. */
+  function loadList(directory: string, state: DirectoryState, { force = false, quiet = false } = {}) {
+    const load: ListLoad = { time: Date.now(), pending: true }
+    state.listLoad = load
+    if (!quiet) state.list = { tag: "loading" }
     task.spawn(async () => {
-      const list = await call<PullRequestList>(directory, "listPullRequests", { state: state.filter, force })
-      // A newer load replaced this one, so drop its result.
-      if (state.list !== loading) return
-      state.list = list
+      const list = await call<PullRequestList>(directory, "listPullRequests", { state: state.filter, search: state.search, force })
+      if (state.listLoad !== load) return
+      load.pending = false
+      // Try again on the next visit.
+      if (list.tag === "error") load.time = 0
+      if (quiet && list.tag === "error") Toast.Error("Could not update the list", list.message)
+      else state.list = list
       if (list.tag === "ready") state.repo = list.value.repo
       changed.Fire()
     })
@@ -188,13 +214,17 @@ export default plugin.defineWindow((ctx) => {
     task.spawn(() => fetchDetail(directory, state, selected))
   }
 
-  function loadIssues(directory: string, state: DirectoryState, force = false) {
-    const loading: Load<IssueList> = { tag: "loading" }
-    state.issues = loading
+  function loadIssues(directory: string, state: DirectoryState, { force = false, quiet = false } = {}) {
+    const load: ListLoad = { time: Date.now(), pending: true }
+    state.issuesLoad = load
+    if (!quiet) state.issues = { tag: "loading" }
     task.spawn(async () => {
-      const issues = await call<IssueList>(directory, "listIssues", { state: state.issueFilter, force })
-      if (state.issues !== loading) return
-      state.issues = issues
+      const issues = await call<IssueList>(directory, "listIssues", { state: state.issueFilter, search: state.issueSearch, force })
+      if (state.issuesLoad !== load) return
+      load.pending = false
+      if (issues.tag === "error") load.time = 0
+      if (quiet && issues.tag === "error") Toast.Error("Could not update the list", issues.message)
+      else state.issues = issues
       if (issues.tag === "ready") state.repo = issues.value.repo
       changed.Fire()
     })
@@ -210,12 +240,56 @@ export default plugin.defineWindow((ctx) => {
     task.spawn(() => fetchIssue(directory, state, selected))
   }
 
+  /** Brings the list up to date when the user comes back to it. */
+  function revisitList(directory: string, state: DirectoryState) {
+    const isIssues = state.section === "issues"
+    const list = isIssues ? state.issues : state.list
+    const load = isIssues ? state.issuesLoad : state.listLoad
+    if (load?.pending) return
+    const quiet = list?.tag === "ready"
+    if (quiet && load && Date.now() - load.time < STALE_MS) return
+    if (isIssues) loadIssues(directory, state, { quiet })
+    else loadList(directory, state, { quiet })
+  }
+
+  function setSearch(directory: string, state: DirectoryState, section: Section, text: string) {
+    const search = text.trim()
+    if (section === "issues") {
+      state.issueSearch = search
+      loadIssues(directory, state)
+    } else {
+      state.search = search
+      loadList(directory, state)
+    }
+    changed.Fire()
+  }
+
+  /** The search box. It is shared, so it shows the search of the list on screen. */
+  const searchEditor = ctx.CreateEditor()
+  let searchTarget: { directory: string; state: DirectoryState; section: Section } | undefined
+
+  function showSearch(directory: string, state: DirectoryState) {
+    const { section } = state
+    if (searchTarget?.state === state && searchTarget.section === section) return
+    searchTarget = { directory, state, section }
+    searchEditor.SetText(section === "issues" ? state.issueSearch : state.search)
+  }
+
+  // Emptying the box brings the whole list back without pressing Enter.
+  searchEditor.Changed.Connect(() => {
+    if (!searchTarget || searchEditor.Text()) return
+    const { directory, state, section } = searchTarget
+    if (section === "issues" ? state.issueSearch : state.search) setSearch(directory, state, section, "")
+  })
+
   function open(directory: string): DirectoryState {
     const state: DirectoryState = {
       section: "pull-requests",
       filter: "open",
+      search: "",
       list: { tag: "loading" },
       issueFilter: "open",
+      issueSearch: "",
     }
     states.set(directory, state)
     loadList(directory, state)
@@ -310,6 +384,9 @@ export default plugin.defineWindow((ctx) => {
     changed.Fire()
     const result = await call<object>(directory, change.method, change.input)
     if (result.tag === "ready") {
+      // The lists show comment counts and states, so reload them on the next visit.
+      if (state.listLoad) state.listLoad.time = 0
+      if (state.issuesLoad) state.issuesLoad.time = 0
       change.onDone(await reload(directory, state, change.number))
     } else if (result.tag === "error") {
       // Some messages already say when to refresh.
@@ -407,7 +484,7 @@ export default plugin.defineWindow((ctx) => {
       input: { number: pr.number, method, headSha: pr.headSha },
       failure: "Could not merge the pull request",
       onDone: (reload) => {
-        loadList(directory, state)
+        loadList(directory, state, { quiet: state.list.tag === "ready" })
         if (reload === "failed") return
         // Only a fresh page can tell whether it is merged. The user may also have opened something else.
         const { selected } = state
@@ -487,7 +564,7 @@ export default plugin.defineWindow((ctx) => {
   function sections(view: View, directory: string, state: DirectoryState): UiNode {
     return sectionTabs(view, state.section, (section) => {
       state.section = section
-      if (section === "issues" && !state.issues) loadIssues(directory, state)
+      revisitList(directory, state)
       changed.Fire()
     })
   }
@@ -498,6 +575,7 @@ export default plugin.defineWindow((ctx) => {
       return [sections(view, directory, state), message("Issues are turned off for this repository.")]
     return [
       sections(view, directory, state),
+      searchField(view, searchEditor, "Search issues", (text) => setSearch(directory, state, "issues", text)),
       filterBar(view, ISSUE_FILTERS, state.issueFilter, (filter) => {
         state.issueFilter = filter
         loadIssues(directory, state)
@@ -505,11 +583,12 @@ export default plugin.defineWindow((ctx) => {
       }),
       issues?.tag === "loading" ? message("Loading issues…") : null,
       issues?.tag === "error" ? message(issues.message) : null,
-      issues?.tag === "ready" && issues.value.hasMore ? message(`Showing the newest ${issues.value.items.length}.`) : null,
+      issues?.tag === "ready" ? moreMessage(issues.value, state.issueSearch) : null,
       issues?.tag === "ready"
         ? issueList(view, {
             items: issues.value.items,
             filter: state.issueFilter,
+            search: state.issueSearch,
             version,
             onSelect: (number) => {
               loadIssue(directory, state, number)
@@ -532,6 +611,7 @@ export default plugin.defineWindow((ctx) => {
     return [
       backButton(view, () => {
         state.selectedIssue = undefined
+        revisitList(directory, state)
       }),
       detail.tag === "loading" ? message("Loading issue…") : null,
       detail.tag === "error" ? message(detail.message) : null,
@@ -551,6 +631,7 @@ export default plugin.defineWindow((ctx) => {
     const { list } = state
     return [
       sections(view, directory, state),
+      searchField(view, searchEditor, "Search pull requests", (text) => setSearch(directory, state, "pull-requests", text)),
       filterBar(view, PULL_REQUEST_FILTERS, state.filter, (filter) => {
         state.filter = filter
         loadList(directory, state)
@@ -558,11 +639,12 @@ export default plugin.defineWindow((ctx) => {
       }),
       list.tag === "loading" ? message("Loading pull requests…") : null,
       list.tag === "error" ? message(list.message) : null,
-      list.tag === "ready" && list.value.hasMore ? message(`Showing the newest ${list.value.items.length}.`) : null,
+      list.tag === "ready" ? moreMessage(list.value, state.search) : null,
       list.tag === "ready"
         ? pullRequestList(view, {
             items: list.value.items,
             filter: state.filter,
+            search: state.search,
             version,
             onSelect: (number) => {
               loadDetail(directory, state, number)
@@ -599,7 +681,10 @@ export default plugin.defineWindow((ctx) => {
     const { detail } = selected
     const method = repo && mergeMethod(state, repo)
     return [
-      backButton(view, () => closeDetail(state)),
+      backButton(view, () => {
+        closeDetail(state)
+        revisitList(directory, state)
+      }),
       detail.tag === "loading" ? message("Loading pull request…") : null,
       detail.tag === "error" ? message(detail.message) : null,
       ...(detail.tag === "ready" && repo
@@ -634,31 +719,37 @@ export default plugin.defineWindow((ctx) => {
     return listView(view, directory, state, version)
   }
 
-  function isLoading({ selectedIssue, selected, section, issues, list }: DirectoryState): boolean {
+  function isLoading({ selectedIssue, selected, section, issuesLoad, listLoad }: DirectoryState): boolean {
     if (selectedIssue) return selectedIssue.detail.tag === "loading"
     if (selected) return selected.detail.tag === "loading" || selected.diff?.tag === "loading"
-    return (section === "issues" ? issues : list)?.tag === "loading"
+    return (section === "issues" ? issuesLoad : listLoad)?.pending ?? false
   }
 
+  /** Always reloads the list too, as that also looks up the repository again. Behind an open item it does so quietly. */
   function refresh(directory: string, state: DirectoryState) {
     const { selectedIssue, selected } = state
+    const hasItem = Boolean(selectedIssue ?? selected)
     if (selectedIssue) loadIssue(directory, state, selectedIssue.number)
     else if (selected) loadDetail(directory, state, selected.number, selected.tab)
-    else if (state.section === "issues") loadIssues(directory, state, true)
-    else loadList(directory, state, true)
+    if (state.section === "issues") loadIssues(directory, state, { force: true, quiet: hasItem && state.issues?.tag === "ready" })
+    else loadList(directory, state, { force: true, quiet: hasItem && state.list.tag === "ready" })
     changed.Fire()
   }
 
   ctx.AddCommand({
     id: "toggle",
     title: "Git Panel: Toggle panel",
-    bind: "mod+shift+g",
+    // Desktop already uses mod+shift+g and mod+alt+g.
+    bind: "mod+shift+h",
+    // Works while typing in the composer too.
+    editable: true,
     run: () => Layout.TogglePanel("main"),
   })
 
   ctx.AddPanel({
     id: "main",
     title: "Git",
+    description: "PRs and Issues",
     icon: "branch",
     width: 420,
     render: (view, props) => {
@@ -667,7 +758,9 @@ export default plugin.defineWindow((ctx) => {
       const state = states.get(directory) ?? open(directory)
       const selected = state.selectedIssue ?? state.selected
       if (selected) showDraft(draftKey(directory, selected.number, selected.editing))
-      return view.Memo("panel", `${directory}:${version}:${selected ? commentEditor.Version() : ""}`, () =>
+      else showSearch(directory, state)
+      const editor = selected ? commentEditor : searchEditor
+      return view.Memo("panel", `${directory}:${version}:${editor.Version()}`, () =>
         ui.col({ w: "full", h: "full", fill: "bg-base" }, [
           header(view, {
             repo: state.repo,
