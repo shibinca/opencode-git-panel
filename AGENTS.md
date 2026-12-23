@@ -23,3 +23,13 @@ unsure whether it does, stop and ask the user before writing it:
 3. Recommend one, then wait for their decision.
 
 Small, clear changes don't need approval.
+
+## Commits and pull requests
+
+- Always use the GitHub user `shibinca` for this repo. Before committing or
+  using `gh`, check that `git config user.email` is the `shibinca` address
+  (set in the repo's local Git config) and that `gh api user --jq .login`
+  prints `shibinca`. If either is wrong, stop and tell the user.
+- Do not mention Claude or any other AI agent in commit messages, PR titles or
+  PR descriptions. That includes "Generated with" lines and `Co-Authored-By`
+  trailers.
