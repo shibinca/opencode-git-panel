@@ -19,3 +19,6 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun run typecheck
       - run: bun test
+        env:
+          # One test runs gh, which needs a login here.
+          GH_TOKEN: ${{ github.token }}
