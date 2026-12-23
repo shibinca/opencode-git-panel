@@ -455,11 +455,11 @@ Match real captured `gh` stderr strings (saved under `test/fixtures/`):
 - The user's own conversation comments have **Edit** and **Delete** icons. Edit opens the text in the same box with **Save** and **Cancel**, and the draft of a new comment comes back afterwards. Delete asks first, showing the start of the comment.
 
 ### 6.6 Merging (Slice 6)
-- **Placement**: a full-width bar below the title and badges, shown only for open PRs when the user has write access (`WRITE`, `MAINTAIN` or `ADMIN`).
+- **Placement**: the last button in the row with **Review in OpenCode**, shown only for open PRs when the user has write access (`WRITE`, `MAINTAIN` or `ADMIN`).
 - **Look**: a soft blue tint from the theme (`status-info-bg` fill with `status-info` text), so it is noticeable but calm in light and dark themes. Never a hard-coded colour.
-- **Method**: a small arrow opens a menu with the allowed methods: **Merge commit**, **Squash and merge**, **Rebase and merge**. The user's GitHub default for the repository is preselected.
+- **Method**: the button shows a short name (**Merge**, **Squash** or **Rebase**), and a small arrow opens a menu with the allowed methods: **Merge commit**, **Squash and merge**, **Rebase and merge**. The user's GitHub default for the repository is preselected.
 - **Confirmation**: every merge asks first, showing the PR, the method and the target branch.
-- **When it can't merge**: the bar is disabled and says why.
+- **When it can't merge**: the button is disabled, and a line below the buttons says why.
 
   | PR state | Shown as |
   | --- | --- |
@@ -511,7 +511,7 @@ Build vertically in thin, verifiable end-to-end slices so the experimental GUI r
 5. **Slice 5 — Add Comments**
    - Implement `addComment`, `updateComment`, `deleteComment` and the comment box (§6.5) for PRs and Issues.
 6. **Slice 6 — Merge**
-   - Implement `mergePullRequest`, the merge bar, method menu and confirmation (§6.6), with tests for when merging is allowed.
+   - Implement `mergePullRequest`, the merge button, method menu and confirmation (§6.6), with tests for when merging is allowed.
 7. **Slice 7 — Search & Account Help**
    - Add search for PRs and Issues (GraphQL `search` with `-f searchQuery=...`), which also reaches items older than the newest 20.
    - Add `repo_inaccessible` handling that suggests `gh auth switch`, using real `gh` fixtures.
