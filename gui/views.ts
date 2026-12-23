@@ -54,14 +54,16 @@ export function header(
   return ui.row({ w: "full", px: 16, py: 10, gap: 8, align: "center" }, [
     ui.text(repo?.nameWithOwner ?? "Git", { grow: 1, shrink: true, weight: "semibold", color: "text-strong", truncate: true }),
     repo?.currentBranch ? ui.badge({ text: repo.currentBranch, icon: "branch" }) : null,
-    ui.iconButton({
-      icon: "refresh",
-      label: "Refresh",
-      variant: "ghost",
-      size: "small",
-      disabled: props.loading,
-      onPress: view.Handler(props.onRefresh),
-    }),
+    // The same size as the button, so nothing moves.
+    props.loading
+      ? ui.row({ w: 24, h: 24, shrink: false, align: "center", justify: "center" }, [ui.loader({ size: 14, label: "Loading" })])
+      : ui.iconButton({
+          icon: "refresh",
+          label: "Refresh",
+          variant: "ghost",
+          size: "small",
+          onPress: view.Handler(props.onRefresh),
+        }),
     repo
       ? ui.iconButton({
           icon: "square-arrow-top-right",

@@ -50,6 +50,8 @@ type Selected = {
 
 type SelectedIssue = Pick<Selected, "number" | "showComments" | "editing" | "fetches"> & { detail: Load<IssueDetail> }
 
+type ListLoad = { time: number; pending: boolean }
+
 type DirectoryState = {
   /** Kept while the list reloads, so the header stays in place. */
   repo?: RepoInfo
@@ -58,7 +60,7 @@ type DirectoryState = {
   search: string
   list: Load<PullRequestList>
   /** The latest load of the list. An older one drops its result. */
-  listLoad?: { time: number }
+  listLoad?: ListLoad
   /** The open pull request. Without one, the panel shows the list. */
   selected?: Selected
   /** The merge method the user picked. Without one, their GitHub default is used. */
@@ -67,7 +69,7 @@ type DirectoryState = {
   issueSearch: string
   /** Loaded when the Issues section is first opened. */
   issues?: Load<IssueList>
-  issuesLoad?: { time: number }
+  issuesLoad?: ListLoad
   /** The open issue. Only set in the Issues section. */
   selectedIssue?: SelectedIssue
 }
@@ -128,13 +130,15 @@ export default plugin.defineWindow((ctx) => {
 
   /** A quiet load keeps the current list on screen until the new one arrives, and also if it fails. */
   function loadList(directory: string, state: DirectoryState, { force = false, quiet = false } = {}) {
-    const load = { time: Date.now() }
+    const load: ListLoad = { time: Date.now(), pending: true }
     state.listLoad = load
     if (!quiet) state.list = { tag: "loading" }
     task.spawn(async () => {
       const list = await call<PullRequestList>(directory, "listPullRequests", { state: state.filter, search: state.search, force })
-      if (state.listLoad !== load || (quiet && list.tag !== "ready")) return
-      state.list = list
+      if (state.listLoad !== load) return
+      load.pending = false
+      if (quiet && list.tag === "error") Toast.Error("Could not update the list", list.message)
+      else state.list = list
       if (list.tag === "ready") state.repo = list.value.repo
       changed.Fire()
     })
@@ -199,13 +203,15 @@ export default plugin.defineWindow((ctx) => {
   }
 
   function loadIssues(directory: string, state: DirectoryState, { force = false, quiet = false } = {}) {
-    const load = { time: Date.now() }
+    const load: ListLoad = { time: Date.now(), pending: true }
     state.issuesLoad = load
     if (!quiet) state.issues = { tag: "loading" }
     task.spawn(async () => {
       const issues = await call<IssueList>(directory, "listIssues", { state: state.issueFilter, search: state.issueSearch, force })
-      if (state.issuesLoad !== load || (quiet && issues.tag !== "ready")) return
-      state.issues = issues
+      if (state.issuesLoad !== load) return
+      load.pending = false
+      if (quiet && issues.tag === "error") Toast.Error("Could not update the list", issues.message)
+      else state.issues = issues
       if (issues.tag === "ready") state.repo = issues.value.repo
       changed.Fire()
     })
@@ -226,7 +232,7 @@ export default plugin.defineWindow((ctx) => {
     const isIssues = state.section === "issues"
     const list = isIssues ? state.issues : state.list
     const load = isIssues ? state.issuesLoad : state.listLoad
-    if (list?.tag === "loading") return
+    if (load?.pending) return
     const quiet = list?.tag === "ready"
     if (quiet && load && Date.now() - load.time < STALE_MS) return
     if (isIssues) loadIssues(directory, state, { quiet })
@@ -700,10 +706,10 @@ export default plugin.defineWindow((ctx) => {
     return listView(view, directory, state, version)
   }
 
-  function isLoading({ selectedIssue, selected, section, issues, list }: DirectoryState): boolean {
+  function isLoading({ selectedIssue, selected, section, issuesLoad, listLoad }: DirectoryState): boolean {
     if (selectedIssue) return selectedIssue.detail.tag === "loading"
     if (selected) return selected.detail.tag === "loading" || selected.diff?.tag === "loading"
-    return (section === "issues" ? issues : list)?.tag === "loading"
+    return (section === "issues" ? issuesLoad : listLoad)?.pending ?? false
   }
 
   function refresh(directory: string, state: DirectoryState) {
