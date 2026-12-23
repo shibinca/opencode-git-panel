@@ -243,7 +243,7 @@ function detailHeader(
     ]),
     ui.text(content.info, { w: "full", size: 12, color: "text-weak", wrap: true }),
     ui.row({ w: "full", gap: 8, wrap: true, align: "center" }, [
-      ui.button({ text: content.sendLabel, variant: "primary", size: "small", onPress: view.Handler(props.onAttach) }),
+      ui.button({ text: content.sendLabel, size: "small", onPress: view.Handler(props.onAttach) }),
       ui.button({
         text: "Open in Browser",
         icon: "square-arrow-top-right",
