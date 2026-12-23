@@ -323,7 +323,7 @@ export default plugin.defineWindow((ctx) => {
   ) {
     const words = body.trim().split(/\s+/)
     // Also cut by length, as a link or a language without spaces can be one long word.
-    const start = words.slice(0, 6).join(" ").slice(0, 50)
+    const start = words.slice(0, 15).join(" ").slice(0, 120)
     const preview = start.length < words.join(" ").length ? `${start}…` : start
     const confirmed = await Dialog.ConfirmAsync({
       title: "Delete this comment?",

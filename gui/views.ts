@@ -320,6 +320,34 @@ type CommentActions = {
   onOpen: (url: string) => void
 }
 
+/** A small icon button. `ui.iconButton` can't change the icon's color on hover. */
+function commentAction(
+  view: View,
+  props: { icon: IconName; label: string; hoverColor: Color; disabled: boolean; onPress: () => void },
+): UiNode {
+  const { icon, label, hoverColor, disabled } = props
+  return ui.row(
+    {
+      w: 24,
+      h: 24,
+      shrink: false,
+      align: "center",
+      justify: "center",
+      radius: 4,
+      hover: disabled ? undefined : "surface-hover",
+      hoverGroup: true,
+      opacity: disabled ? 0.5 : 1,
+      role: "button",
+      label,
+      help: label,
+      focusable: true,
+      disabled,
+      onPress: view.Handler(props.onPress),
+    },
+    [ui.icon(icon, { size: 14, color: "text-weak", hoverGroupColor: disabled ? undefined : hoverColor })],
+  )
+}
+
 function commentRow(view: View, comment: Comment, actions: CommentActions): UiNode {
   const { ownId, body } = comment
   const disabled = ownId !== undefined && actions.isBusy(ownId)
@@ -338,21 +366,19 @@ function commentRow(view: View, comment: Comment, actions: CommentActions): UiNo
       ...(ownId === undefined
         ? []
         : [
-            ui.iconButton({
+            commentAction(view, {
               icon: "pencil-line",
               label: "Edit comment",
-              variant: "ghost",
-              size: "small",
+              hoverColor: "status-info",
               disabled,
-              onPress: view.Handler(() => actions.onEdit(ownId, body)),
+              onPress: () => actions.onEdit(ownId, body),
             }),
-            ui.iconButton({
+            commentAction(view, {
               icon: "trash",
               label: "Delete comment",
-              variant: "ghost",
-              size: "small",
+              hoverColor: "status-danger",
               disabled,
-              onPress: view.Handler(() => actions.onDelete(ownId, body)),
+              onPress: () => actions.onDelete(ownId, body),
             }),
           ]),
     ]),
@@ -371,7 +397,7 @@ type CommentBoxProps = {
 function commentBox(view: View, props: CommentBoxProps): UiNode {
   const { editor, editing, posting } = props
   return ui.col({ w: "full", px: 16, py: 12, gap: 8 }, [
-    editing ? ui.text("Editing your comment", { size: 12, weight: "semibold", color: "text-strong" }) : null,
+    editing ? ui.text("Editing your comment", { size: 12, weight: "semibold", color: "status-info" }) : null,
     ui.field({
       key: "comment",
       editor,
