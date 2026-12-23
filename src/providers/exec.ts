@@ -1,0 +1,45 @@
+import { execFile } from "node:child_process"
+import type { ErrorCode } from "../types.js"
+
+export class GitPanelError extends Error {
+  constructor(
+    readonly code: ErrorCode,
+    message: string,
+  ) {
+    super(message)
+  }
+}
+
+/** Maps the stderr of a failed `git` or `gh` command to an error the panel can explain. */
+export function classifyError(stderr: string): GitPanelError {
+  if (/not a git repository/i.test(stderr))
+    return new GitPanelError("not_a_git_repo", "This folder is not a Git repository.")
+  if (/gh auth login|not logged into any|HTTP 401/i.test(stderr))
+    return new GitPanelError("not_authenticated", "Run `gh auth login` in your terminal, then click Refresh.")
+  return new GitPanelError("command_failed", stderr.trim().slice(0, 500) || "The command failed.")
+}
+
+/** Runs a command without a shell and returns its trimmed stdout. */
+export function run(command: "git" | "gh", args: string[], cwd: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    execFile(
+      command,
+      args,
+      {
+        cwd,
+        timeout: 25_000,
+        maxBuffer: 20 * 1024 * 1024,
+        windowsHide: true,
+        // English messages, so classifyError can match them.
+        env: { ...process.env, LC_ALL: "C", GH_PROMPT_DISABLED: "1" },
+      },
+      (error, stdout, stderr) => {
+        if (!error) return resolve(stdout.trim())
+        if (error.code === "ENOENT")
+          return reject(new GitPanelError("cli_not_found", `Could not run \`${command}\`. Check that it is installed and on PATH.`))
+        if (error.killed) return reject(new GitPanelError("command_failed", `\`${command}\` timed out or returned too much output.`))
+        reject(classifyError(stderr || error.message))
+      },
+    )
+  })
+}

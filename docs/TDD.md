@@ -302,7 +302,11 @@ RPC ID: **`"git-panel"`**
 
 ### 4.3 Declared Typed RPC Errors & GUI Transport Verification
 
-`ServerResponse` in the GUI exposes `{ ok, status, json, text, error?: string }`. Because `error` is typed only as a string, **Slice 1 (Spike) must explicitly verify how `context.error(type, message, data)` is serialized into `ServerResponse` (`res.json` vs `res.error`)** before building the rest of the error screens, and wrap extraction in a single `parseRpcError(res)` helper.
+Verified in Slice 1 against the live server and the Desktop source. `ServerResponse.json` is the raw HTTP body:
+- **Success**: `res.json.output` holds the method's result (not `res.json` itself).
+- **Declared error** (HTTP 400): `res.json` is `{ _tag: "RpcError", type, message, data }`. Use `type` to pick the screen and `message` for the text.
+- **Plugin still loading**: the first call to a newly opened folder can fail with type `rpc.unavailable`, so the GUI retries for a few seconds.
+- **Transport failure**: `status` is `0`, there is no `json`, and `res.error` holds the reason.
 
 | Error Key | Meaning | GUI Handling |
 | --- | --- | --- |
