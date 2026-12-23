@@ -4,6 +4,10 @@ An **OpenCode V2 Desktop** side panel for your repository's GitHub **pull reques
 
 > **Early release.** The OpenCode Desktop plugin API is experimental, so an OpenCode update may break the panel.
 
+![The Git panel beside a session, listing open pull requests](docs/screenshot-2.png)
+
+![An open pull request in the Git panel, with its merge button, description and comment box](docs/screenshot-3.png)
+
 ## Features
 
 - **Finds your repository** from the active session, including subfolders and worktrees. On forks it follows `gh repo set-default`, and otherwise prefers `upstream`.
