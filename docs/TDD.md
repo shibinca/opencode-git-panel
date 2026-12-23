@@ -1,6 +1,6 @@
 # Technical Design Document: `opencode-git-panel`
 
-- **Status**: Slices 1-6 built. Search and account help remain for v1.
+- **Status**: Slices 1-7 built. v1 is complete.
 - **Target Platform**: OpenCode V2 (`@opencode/plugin` pinned to `2.6.6`, OpenCode Desktop GUI Contract `1.22`)
 - **Location**: `C:\shibin\projects\opencode-git-panel`
 - **Primary Forge (v1)**: GitHub via local `gh` CLI (`2.87+`)
@@ -35,7 +35,7 @@
 ### 1.2 Non-Goals (Deferred to v2+)
 - **Split diff mode**: v1 ships **unified diff only** (`ui.diffView({ diff, mode: "unified" })`), which fits comfortably in a 420pt side panel without requiring a separate file picker or widening the panel via `isWide`.
 - Fork repo switcher (v1 defaults to `gh repo set-default` / `upstream`).
-- Other write operations on GitHub: replying to a line of code, submitting reviews or approvals, editing or deleting review summaries and inline comments, closing or reopening, creating issues, and checking out branches.
+- Other write operations on GitHub: replying to a line of code, submitting reviews or approvals, editing or deleting review summaries and inline comments, closing or reopening, marking a PR as draft or ready for review, creating issues, and checking out branches.
 - Merge extras: auto-merge, admin override, and editing the commit message.
 - Commenting on diff lines and sending those comments to OpenCode. Desktop's `Comments.Add` can attach a line comment to the composer, but `ui.diffView` offers no way to pick a line in a diff made with `Diff.FromPatch`. Revisit when Desktop adds that, rather than building our own diff view.
 - Cross-repository global inbox across unrelated projects.
@@ -420,7 +420,7 @@ Match real captured `gh` stderr strings (saved under `test/fixtures/`):
 - State filter (`ui.segmented`):
   - PRs: `Open` | `Closed` | `Merged` | `All`
   - Issues: `Open` | `Closed` | `All`
-- Search box (`ui.field` backed by `ctx.CreateEditor`)
+- Search box (`ui.field` backed by `ctx.CreateEditor`). Enter searches GitHub within the selected filter, and emptying the box brings the list back.
 - Virtualized list (`ui.virtualList`):
   - **PR Row**: `#123` + title, state/draft/review badges, overall CI rollup badge (`checkState`), `@author · head → base · +add/-del · commentCount · updated`, labels (up to 3 + `+N`).
   - **Issue Row**: `#45` + title, state badge, `@author · commentCount · updated`, labels (up to 3 + `+N`).
@@ -515,7 +515,7 @@ Build vertically in thin, verifiable end-to-end slices so the experimental GUI r
 7. **Slice 7 — Search & Account Help**
    - Add search for PRs and Issues (GraphQL `search` with `-f searchQuery=...`), which also reaches items older than the newest 20.
    - Add `repo_inaccessible` handling that suggests `gh auth switch`, using real `gh` fixtures.
-   - Optional, only if wanted: remember the last tab and filter (`Store.Value("preferences")`), and show the open PR count in `tabTitle`.
+   - Not built, only if wanted: remember the last tab and filter (`Store.Value("preferences")`), and show the open PR count in `tabTitle`.
 
 ---
 

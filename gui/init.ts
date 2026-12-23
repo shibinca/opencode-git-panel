@@ -28,6 +28,7 @@ import {
   pullRequestHeader,
   pullRequestList,
   pullRequestSummary,
+  searchField,
   sectionTabs,
 } from "./views"
 
@@ -54,12 +55,14 @@ type DirectoryState = {
   repo?: RepoInfo
   section: Section
   filter: PullRequestFilter
+  search: string
   list: Load<PullRequestList>
   /** The open pull request. Without one, the panel shows the list. */
   selected?: Selected
   /** The merge method the user picked. Without one, their GitHub default is used. */
   mergeMethod?: MergeMethod
   issueFilter: IssueFilter
+  issueSearch: string
   /** Loaded when the Issues section is first opened. */
   issues?: Load<IssueList>
   /** The open issue. Only set in the Issues section. */
@@ -121,7 +124,7 @@ export default plugin.defineWindow((ctx) => {
     const loading: Load<PullRequestList> = { tag: "loading" }
     state.list = loading
     task.spawn(async () => {
-      const list = await call<PullRequestList>(directory, "listPullRequests", { state: state.filter, force })
+      const list = await call<PullRequestList>(directory, "listPullRequests", { state: state.filter, search: state.search, force })
       // A newer load replaced this one, so drop its result.
       if (state.list !== loading) return
       state.list = list
@@ -192,7 +195,7 @@ export default plugin.defineWindow((ctx) => {
     const loading: Load<IssueList> = { tag: "loading" }
     state.issues = loading
     task.spawn(async () => {
-      const issues = await call<IssueList>(directory, "listIssues", { state: state.issueFilter, force })
+      const issues = await call<IssueList>(directory, "listIssues", { state: state.issueFilter, search: state.issueSearch, force })
       if (state.issues !== loading) return
       state.issues = issues
       if (issues.tag === "ready") state.repo = issues.value.repo
@@ -210,12 +213,44 @@ export default plugin.defineWindow((ctx) => {
     task.spawn(() => fetchIssue(directory, state, selected))
   }
 
+  function setSearch(directory: string, state: DirectoryState, section: Section, text: string) {
+    const search = text.trim()
+    if (section === "issues") {
+      state.issueSearch = search
+      loadIssues(directory, state)
+    } else {
+      state.search = search
+      loadList(directory, state)
+    }
+    changed.Fire()
+  }
+
+  /** The search box. It is shared, so it shows the search of the list on screen. */
+  const searchEditor = ctx.CreateEditor()
+  let searchTarget: { directory: string; state: DirectoryState; section: Section } | undefined
+
+  function showSearch(directory: string, state: DirectoryState) {
+    const { section } = state
+    if (searchTarget?.state === state && searchTarget.section === section) return
+    searchTarget = { directory, state, section }
+    searchEditor.SetText(section === "issues" ? state.issueSearch : state.search)
+  }
+
+  // Emptying the box brings the whole list back without pressing Enter.
+  searchEditor.Changed.Connect(() => {
+    if (!searchTarget || searchEditor.Text()) return
+    const { directory, state, section } = searchTarget
+    if (section === "issues" ? state.issueSearch : state.search) setSearch(directory, state, section, "")
+  })
+
   function open(directory: string): DirectoryState {
     const state: DirectoryState = {
       section: "pull-requests",
       filter: "open",
+      search: "",
       list: { tag: "loading" },
       issueFilter: "open",
+      issueSearch: "",
     }
     states.set(directory, state)
     loadList(directory, state)
@@ -498,6 +533,7 @@ export default plugin.defineWindow((ctx) => {
       return [sections(view, directory, state), message("Issues are turned off for this repository.")]
     return [
       sections(view, directory, state),
+      searchField(view, searchEditor, "Search issues", (text) => setSearch(directory, state, "issues", text)),
       filterBar(view, ISSUE_FILTERS, state.issueFilter, (filter) => {
         state.issueFilter = filter
         loadIssues(directory, state)
@@ -505,11 +541,12 @@ export default plugin.defineWindow((ctx) => {
       }),
       issues?.tag === "loading" ? message("Loading issues…") : null,
       issues?.tag === "error" ? message(issues.message) : null,
-      issues?.tag === "ready" && issues.value.hasMore ? message(`Showing the newest ${issues.value.items.length}.`) : null,
+      issues?.tag === "ready" && issues.value.hasMore ? message(`Showing the newest ${issues.value.items.length}. Search to find others.`) : null,
       issues?.tag === "ready"
         ? issueList(view, {
             items: issues.value.items,
             filter: state.issueFilter,
+            search: state.issueSearch,
             version,
             onSelect: (number) => {
               loadIssue(directory, state, number)
@@ -551,6 +588,7 @@ export default plugin.defineWindow((ctx) => {
     const { list } = state
     return [
       sections(view, directory, state),
+      searchField(view, searchEditor, "Search pull requests", (text) => setSearch(directory, state, "pull-requests", text)),
       filterBar(view, PULL_REQUEST_FILTERS, state.filter, (filter) => {
         state.filter = filter
         loadList(directory, state)
@@ -558,11 +596,12 @@ export default plugin.defineWindow((ctx) => {
       }),
       list.tag === "loading" ? message("Loading pull requests…") : null,
       list.tag === "error" ? message(list.message) : null,
-      list.tag === "ready" && list.value.hasMore ? message(`Showing the newest ${list.value.items.length}.`) : null,
+      list.tag === "ready" && list.value.hasMore ? message(`Showing the newest ${list.value.items.length}. Search to find others.`) : null,
       list.tag === "ready"
         ? pullRequestList(view, {
             items: list.value.items,
             filter: state.filter,
+            search: state.search,
             version,
             onSelect: (number) => {
               loadDetail(directory, state, number)
@@ -667,7 +706,9 @@ export default plugin.defineWindow((ctx) => {
       const state = states.get(directory) ?? open(directory)
       const selected = state.selectedIssue ?? state.selected
       if (selected) showDraft(draftKey(directory, selected.number, selected.editing))
-      return view.Memo("panel", `${directory}:${version}:${selected ? commentEditor.Version() : ""}`, () =>
+      else showSearch(directory, state)
+      const editor = selected ? commentEditor : searchEditor
+      return view.Memo("panel", `${directory}:${version}:${editor.Version()}`, () =>
         ui.col({ w: "full", h: "full", fill: "bg-base" }, [
           header(view, {
             repo: state.repo,

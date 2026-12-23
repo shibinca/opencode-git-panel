@@ -88,6 +88,28 @@ export function sectionTabs(view: View, value: Section, onChange: (section: Sect
   ])
 }
 
+export function searchField(view: View, editor: Editor, placeholder: string, onSearch: (text: string) => void): UiNode {
+  return ui.row({ w: "full", px: 16, pb: 8 }, [
+    ui.field({
+      key: "search",
+      editor,
+      label: placeholder,
+      placeholder,
+      icon: "magnifying-glass",
+      size: "small",
+      clearable: editor.Text() !== "",
+      w: "full",
+      onSubmit: view.Handler(() => onSearch(editor.Text())),
+    }),
+  ])
+}
+
+/** What to show for an empty list. */
+function nothingFound(things: string, filter: string, search: string): UiNode {
+  const which = filter === "all" ? things : `${filter} ${things}`
+  return message(search ? `No ${which} match “${search}”.` : `No ${which}.`)
+}
+
 export function filterBar<T extends string>(
   view: View,
   filters: Filter<T>[],
@@ -187,12 +209,12 @@ function issueRow(view: View, issue: IssueSummary, onSelect: (number: number) =>
 
 export function pullRequestList(
   view: View,
-  props: { items: PullRequestSummary[]; filter: PullRequestFilter; version: number; onSelect: (number: number) => void },
+  props: { items: PullRequestSummary[]; filter: PullRequestFilter; search: string; version: number; onSelect: (number: number) => void },
 ): UiNode {
-  const { items, filter } = props
-  if (!items.length) return message(filter === "all" ? "No pull requests." : `No ${filter} pull requests.`)
+  const { items, filter, search } = props
+  if (!items.length) return nothingFound("pull requests", filter, search)
   return ui.virtualList({
-    key: `pull-requests-${filter}`,
+    key: `pull-requests-${filter}-${search}`,
     w: "full",
     grow: 1,
     minH: 0,
@@ -206,12 +228,12 @@ export function pullRequestList(
 
 export function issueList(
   view: View,
-  props: { items: IssueSummary[]; filter: IssueFilter; version: number; onSelect: (number: number) => void },
+  props: { items: IssueSummary[]; filter: IssueFilter; search: string; version: number; onSelect: (number: number) => void },
 ): UiNode {
-  const { items, filter } = props
-  if (!items.length) return message(filter === "all" ? "No issues." : `No ${filter} issues.`)
+  const { items, filter, search } = props
+  if (!items.length) return nothingFound("issues", filter, search)
   return ui.virtualList({
-    key: `issues-${filter}`,
+    key: `issues-${filter}-${search}`,
     w: "full",
     grow: 1,
     minH: 0,

@@ -33,8 +33,8 @@ export default Plugin.define({
     const cwd = ctx.location.directory
     await ctx.rpc.register(GitPanelRpc, {
       listPullRequests: (input, context) => {
-        const { state, force } = input as { state: PullRequestFilter; force?: boolean }
-        return respond(context, () => listPullRequests(cwd, state, force))
+        const { state, search, force } = input as { state: PullRequestFilter; search?: string; force?: boolean }
+        return respond(context, () => listPullRequests(cwd, state, search, force))
       },
       getPullRequest: (input, context) => {
         const { number } = input as { number: number }
@@ -45,8 +45,8 @@ export default Plugin.define({
         return respond(context, () => getPullRequestDiff(cwd, number))
       },
       listIssues: (input, context) => {
-        const { state, force } = input as { state: IssueFilter; force?: boolean }
-        return respond(context, () => listIssues(cwd, state, force))
+        const { state, search, force } = input as { state: IssueFilter; search?: string; force?: boolean }
+        return respond(context, () => listIssues(cwd, state, search, force))
       },
       getIssue: (input, context) => {
         const { number } = input as { number: number }

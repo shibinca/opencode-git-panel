@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { tmpdir } from "node:os"
 import { classifyError, run } from "../src/providers/exec"
-import { getRepoInfo, limitDiff, parseIssue, parseIssueList, parsePullRequest, parsePullRequestList, parseRepoView, summarizeChecks } from "../src/providers/github"
+import { filterSearch, getRepoInfo, limitDiff, parseIssue, parseIssueList, parsePullRequest, parsePullRequestList, parseRepoView, searchText, summarizeChecks } from "../src/providers/github"
 
 // Captured from gh 2.87.2 and git 2.53.0.
 const REPO_VIEW =
@@ -185,6 +185,23 @@ describe("issues", () => {
   })
 })
 
+describe("search", () => {
+  test("builds the search text", () => {
+    expect(searchText("acme/widgets", "pr", "closed", " round ")).toBe(
+      "repo:acme/widgets is:pr is:closed is:unmerged sort:created-desc round",
+    )
+    expect(searchText("acme/widgets", "issue", "closed", "round")).toBe("repo:acme/widgets is:issue is:closed sort:created-desc round")
+    expect(searchText("acme/widgets", "pr", "all", "round")).toBe("repo:acme/widgets is:pr sort:created-desc round")
+  })
+
+  test("keeps only this repository and type", () => {
+    const url = "https://github.com/acme"
+    const nodes = [{ url: `${url}/widgets/pull/1` }, { url: `${url}/widgets/issues/2` }, { url: `${url}/other/pull/3` }, {}]
+    const json = JSON.stringify({ data: { search: { pageInfo: { hasNextPage: false }, nodes } } })
+    expect(JSON.parse(filterSearch(json, "Acme/widgets", "pr")).data.search.nodes).toEqual([nodes[0]])
+  })
+})
+
 describe("limitDiff", () => {
   const file = (name: string, lines = 1) =>
     `diff --git a/${name} b/${name}\n--- a/${name}\n+++ b/${name}\n@@ -0,0 +1,${lines} @@\n${"+x\n".repeat(lines)}`
@@ -215,6 +232,15 @@ describe("errors", () => {
       classifyError("GraphQL: Could not resolve to a PullRequest with the number of 9999. (repository.pullRequest)").code,
     ).toBe("not_found")
     expect(classifyError("GraphQL: Head branch was modified. Review and try the merge again. (mergePullRequest)").message).toContain("New commits")
+    expect(classifyError("GraphQL: Could not resolve to a Repository with the name 'acme/secret'. (repository)")).toMatchObject({
+      code: "repo_inaccessible",
+      message: expect.stringContaining("gh auth switch"),
+    })
+    expect(
+      classifyError(
+        "none of the git remotes configured for this repository point to a known GitHub host. To tell gh about a new GitHub host, please use `gh auth login`",
+      ).message,
+    ).toContain("no GitHub remote")
     expect(classifyError(NOT_A_REPO).code).toBe("not_a_git_repo")
     expect(classifyError(NOT_LOGGED_IN).code).toBe("not_authenticated")
     expect(classifyError(OFFLINE)).toMatchObject({ code: "command_failed", message: OFFLINE })

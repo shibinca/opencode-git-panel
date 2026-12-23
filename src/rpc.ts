@@ -6,6 +6,7 @@ const errors = {
   not_a_git_repo: noData,
   cli_not_found: noData,
   not_authenticated: noData,
+  repo_inaccessible: noData,
   not_found: noData,
   command_failed: noData,
 } as const
@@ -20,6 +21,7 @@ export const GitPanelRpc = Rpc.define({
         type: "object",
         properties: {
           state: { type: "string", enum: ["open", "closed", "merged", "all"] },
+          search: { type: "string" },
           force: { type: "boolean" },
         },
         required: ["state"],
@@ -68,6 +70,7 @@ export const GitPanelRpc = Rpc.define({
         type: "object",
         properties: {
           state: { type: "string", enum: ["open", "closed", "all"] },
+          search: { type: "string" },
           force: { type: "boolean" },
         },
         required: ["state"],
