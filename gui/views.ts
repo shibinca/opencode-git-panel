@@ -312,6 +312,7 @@ export function pullRequestSummary(pr: PullRequestDetail): string[] {
 function commentCount(count: number): string {
   return count === 1 ? "1 comment" : `${count} comments`
 }
+
 type CommentActions = {
   /** Whether a change to this comment is on its way to GitHub. */
   isBusy: (id: number) => boolean
@@ -340,7 +341,7 @@ function commentAction(
       role: "button",
       label,
       help: label,
-      focusable: true,
+      focusable: !disabled,
       disabled,
       onPress: view.Handler(props.onPress),
     },
@@ -394,6 +395,7 @@ type CommentBoxProps = {
   onSubmit: () => void
   onCancelEdit: () => void
 }
+
 function commentBox(view: View, props: CommentBoxProps): UiNode {
   const { editor, editing, posting } = props
   return ui.col({ w: "full", px: 16, py: 12, gap: 8 }, [
@@ -431,6 +433,7 @@ function commentBox(view: View, props: CommentBoxProps): UiNode {
     ]),
   ])
 }
+
 /**
  * The description, the comments and the comment box on one page, as on GitHub.
  * It is a single list, so only the rows in view are drawn.
@@ -493,6 +496,7 @@ export function conversation(
     },
   })
 }
+
 export function diffTab(diff: DiffDocument, omittedFiles: number): (UiNode | null)[] {
   return [
     omittedFiles > 0 ? message(`${omittedFiles} files are too large or too many to show here. Open the pull request in the browser to see them.`) : null,

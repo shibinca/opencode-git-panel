@@ -157,6 +157,7 @@ describe("issues", () => {
           url: `${base.url}#issuecomment-8004269044`,
           viewerDidAuthor: false,
         },
+        { author: { login: "hubot" }, body: "No URL", createdAt: "2026-01-04T00:00:00Z", viewerDidAuthor: true },
       ],
     })
     expect(parseIssue(json)).toEqual({
@@ -168,6 +169,7 @@ describe("issues", () => {
       comments: [
         { kind: "comment", author: "hubot", body: "On it", createdAt: "2026-01-02T00:00:00Z", ownId: 8004269043 },
         { kind: "comment", author: "octocat", body: "Thanks", createdAt: "2026-01-03T00:00:00Z" },
+        { kind: "comment", author: "hubot", body: "No URL", createdAt: "2026-01-04T00:00:00Z" },
       ],
     })
   })

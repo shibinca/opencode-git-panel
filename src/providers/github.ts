@@ -129,8 +129,8 @@ export function summarizeChecks(checks: any[]): CheckSummary {
 
 /** `gh` gives a comment's REST ID only as the end of its URL: `…#issuecomment-123`. */
 function ownCommentId(comment: any): number | undefined {
-  const id = comment.viewerDidAuthor && /#issuecomment-(\d+)$/.exec(comment.url)?.[1]
-  return id ? Number(id) : undefined
+  const id = /#issuecomment-(\d+)$/.exec(comment.url ?? "")?.[1]
+  return comment.viewerDidAuthor && id ? Number(id) : undefined
 }
 
 /** Merges conversation comments, reviews and inline comments, oldest first. */
@@ -138,13 +138,16 @@ function parseComments(comments: any[], reviews: any[], inline: any[]): Comment[
   return [
     ...comments
       .filter((comment) => !comment.isMinimized)
-      .map((comment): Comment => ({
-        kind: "comment",
-        author: login(comment.author),
-        body: comment.body,
-        createdAt: comment.createdAt,
-        ownId: ownCommentId(comment),
-      })),
+      .map((comment): Comment => {
+        const ownId = ownCommentId(comment)
+        return {
+          kind: "comment",
+          author: login(comment.author),
+          body: comment.body,
+          createdAt: comment.createdAt,
+          ...(ownId ? { ownId } : {}),
+        }
+      }),
     ...reviews
       // Skip unsubmitted reviews, and empty ones that only group inline comments.
       .filter((review) => review.state !== "PENDING" && (review.body || review.state !== "COMMENTED"))

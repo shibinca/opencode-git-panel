@@ -10,7 +10,7 @@ import type {
   PullRequestList,
   RepoInfo,
 } from "../src/types"
-import { issueNote, isWebUrl, pullRequestNote } from "./format"
+import { excerpt, issueNote, isWebUrl, pullRequestNote } from "./format"
 import type { DetailTab, Section } from "./views"
 import {
   ISSUE_FILTERS,
@@ -40,9 +40,11 @@ type Selected = {
   showComments?: boolean
   /** The user's comment that is open in the comment box. Without one, the box holds a new comment. */
   editing?: number
+  /** Counts fetches of the detail, so an older one can't replace a newer one. */
+  fetches?: number
 }
 
-type SelectedIssue = { number: number; detail: Load<IssueDetail>; showComments?: boolean; editing?: number }
+type SelectedIssue = Pick<Selected, "number" | "showComments" | "editing" | "fetches"> & { detail: Load<IssueDetail> }
 
 type DirectoryState = {
   /** Kept while the list reloads, so the header stays in place. */
@@ -145,11 +147,25 @@ export default plugin.defineWindow((ctx) => {
     })
   }
 
-  async function fetchDetail(directory: string, state: DirectoryState, selected: Selected) {
-    const result = await call<{ detail: PullRequestDetail }>(directory, "getPullRequest", { number: selected.number })
-    if (state.selected !== selected) return
-    selected.detail = result.tag === "ready" ? { tag: "ready", value: result.value.detail } : result
+  /** Fetches an item's detail. When a reload fails, what is already on screen stays. */
+  async function fetchInto<T>(
+    directory: string,
+    method: string,
+    selected: { number: number; detail: Load<T>; fetches?: number },
+    isOpen: () => boolean,
+  ) {
+    const fetch = (selected.fetches ?? 0) + 1
+    selected.fetches = fetch
+    const result = await call<{ detail: T }>(directory, method, { number: selected.number })
+    if (!isOpen() || selected.fetches !== fetch) return
+    if (result.tag === "ready") selected.detail = { tag: "ready", value: result.value.detail }
+    else if (selected.detail.tag !== "ready") selected.detail = result
+    else Toast.Error("Your change was saved, but the page could not reload", "Click Refresh to see it.")
     changed.Fire()
+  }
+
+  async function fetchDetail(directory: string, state: DirectoryState, selected: Selected) {
+    await fetchInto<PullRequestDetail>(directory, "getPullRequest", selected, () => state.selected === selected)
   }
 
   function loadDetail(directory: string, state: DirectoryState, number: number, tab: DetailTab = "conversation") {
@@ -173,10 +189,7 @@ export default plugin.defineWindow((ctx) => {
   }
 
   async function fetchIssue(directory: string, state: DirectoryState, selected: SelectedIssue) {
-    const result = await call<{ detail: IssueDetail }>(directory, "getIssue", { number: selected.number })
-    if (state.selectedIssue !== selected) return
-    selected.detail = result.tag === "ready" ? { tag: "ready", value: result.value.detail } : result
-    changed.Fire()
+    await fetchInto<IssueDetail>(directory, "getIssue", selected, () => state.selectedIssue === selected)
   }
 
   function loadIssue(directory: string, state: DirectoryState, number: number) {
@@ -296,7 +309,8 @@ export default plugin.defineWindow((ctx) => {
   function submitComment(directory: string, state: DirectoryState, selected: Selected | SelectedIssue) {
     const { number, editing } = selected
     const key = draftKey(directory, number, editing)
-    const body = commentEditor.Text().trim()
+    // Leading spaces matter in Markdown: four of them start a code block.
+    const body = commentEditor.Text().trimEnd()
     if (!body || posting.has(key)) return
     task.spawn(() =>
       changeComment(directory, state, {
@@ -321,13 +335,10 @@ export default plugin.defineWindow((ctx) => {
     id: number,
     body: string,
   ) {
-    const words = body.trim().split(/\s+/)
-    // Also cut by length, as a link or a language without spaces can be one long word.
-    const start = words.slice(0, 15).join(" ").slice(0, 120)
-    const preview = start.length < words.join(" ").length ? `${start}…` : start
+    const preview = excerpt(body)
     const confirmed = await Dialog.ConfirmAsync({
       title: "Delete this comment?",
-      body: `“${preview}”\n\nThis can't be undone.`,
+      body: `${preview ? `“${preview}”\n\n` : ""}This can't be undone.`,
       confirmLabel: "Delete",
       destructive: true,
     })
@@ -373,7 +384,7 @@ export default plugin.defineWindow((ctx) => {
       onShowComments: () => scrollToCommentBox(selected),
       onSubmit: () => submitComment(directory, state, selected),
       onCancelEdit: () => {
-        if (editing) closeEdit(directory, selected, editing)
+        if (selected.editing) closeEdit(directory, selected, selected.editing)
         changed.Fire()
       },
       onEdit: async (id, body) => {
@@ -382,12 +393,15 @@ export default plugin.defineWindow((ctx) => {
         if (activeDraft !== key && !drafts.has(key)) drafts.set(key, body)
         selected.editing = id
         await scrollToCommentBox(selected)
-        commentEditor.Focus()
+        // The user may have moved on while the page scrolled.
+        const isOpen = state.selectedIssue === selected || (state.selected === selected && state.selected.tab === "conversation")
+        if (isOpen && activeDraft === key) commentEditor.Focus()
       },
       onDelete: (id, body) => deleteComment(directory, state, selected, id, body),
       onOpen: openUrl,
     })
   }
+
   function backButton(view: View, onBack: () => void): UiNode {
     return ui.row({ w: "full", px: 16, pb: 8 }, [
       ui.button({
