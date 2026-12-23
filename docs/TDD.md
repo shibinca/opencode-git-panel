@@ -456,8 +456,8 @@ Match real captured `gh` stderr strings (saved under `test/fixtures/`):
 
 ### 6.6 Merging (Slice 6)
 - **Placement**: the last button in the row with **Review in OpenCode**, shown only for open PRs when the user has write access (`WRITE`, `MAINTAIN` or `ADMIN`).
-- **Look**: a soft blue tint from the theme (`status-info-bg` fill with `status-info` text), so it is noticeable but calm in light and dark themes. Never a hard-coded colour.
-- **Method**: the button shows a short name (**Merge**, **Squash** or **Rebase**), and a small arrow opens a menu with the allowed methods: **Merge commit**, **Squash and merge**, **Rebase and merge**. The user's GitHub default for the repository is preselected.
+- **Look**: a soft green tint from the theme (`status-success-bg` fill with `status-success` text), the size of the buttons beside it, so it is noticeable but calm in light and dark themes. Never a hard-coded colour.
+- **Method**: the button shows the method, and a small arrow opens a menu with the allowed ones: **Merge PR** (a merge commit), **Squash & Merge**, **Rebase & Merge**. The user's GitHub default for the repository is preselected.
 - **Confirmation**: every merge asks first, showing the PR, the method and the target branch.
 - **When it can't merge**: the button is disabled, and a line below the buttons says why.
 

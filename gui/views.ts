@@ -34,13 +34,10 @@ export const ISSUE_FILTERS: Filter<IssueFilter>[] = [
 ]
 
 export const MERGE_LABELS: Record<MergeMethod, string> = {
-  merge: "Merge commit",
-  squash: "Squash and merge",
-  rebase: "Rebase and merge",
+  merge: "Merge PR",
+  squash: "Squash & Merge",
+  rebase: "Rebase & Merge",
 }
-
-/** Shorter names, so the button fits beside the others. */
-const MERGE_BUTTON_LABELS: Record<MergeMethod, string> = { merge: "Merge", squash: "Squash", rebase: "Rebase" }
 
 /** The key of the arrow that opens the merge method menu. */
 export const MERGE_MENU = "merge-menu"
@@ -245,8 +242,7 @@ function detailHeader(
       ...item.labels.map((label) => ui.badge({ text: label, variant: "subtle" })),
     ]),
     ui.text(content.info, { w: "full", size: 12, color: "text-weak", wrap: true }),
-    // Stretching gives the merge button the height of the others.
-    ui.row({ w: "full", gap: 8, wrap: true, align: "stretch" }, [
+    ui.row({ w: "full", gap: 8, wrap: true, align: "center" }, [
       ui.button({ text: content.sendLabel, variant: "primary", size: "small", onPress: view.Handler(props.onAttach) }),
       ui.button({
         text: "Open in Browser",
@@ -271,18 +267,18 @@ type MergeProps = {
   onMenu: () => void
 }
 
-/** A button in the theme's soft blue, with an arrow for the merge method. */
+/** A button in the theme's soft green, the height of a small `ui.button`, with an arrow for the merge method. */
 function mergeButton(view: View, pr: PullRequestDetail, props: MergeProps): UiNode {
   const { method, merging } = props
   if (merging || mergeBlocker(pr))
-    return ui.button({ text: MERGE_BUTTON_LABELS[method], icon: "branch", size: "small", disabled: true, loading: merging })
+    return ui.button({ text: MERGE_LABELS[method], icon: "branch", size: "small", disabled: true, loading: merging })
   const button = { align: "center", justify: "center", hover: "surface-hover", role: "button", focusable: true } as const
-  return ui.row({ minH: 24, shrink: false, align: "stretch", radius: 6, clip: 6, fill: "status-info-bg", border: "status-info" }, [
-    ui.row({ ...button, px: 8, gap: 6, label: MERGE_LABELS[method], help: MERGE_LABELS[method], onPress: view.Handler(props.onMerge) }, [
-      ui.icon("branch", { size: 14, color: "status-info" }),
-      ui.text(MERGE_BUTTON_LABELS[method], { size: 12, weight: "semibold", color: "status-info" }),
+  return ui.row({ h: 24, shrink: false, align: "stretch", radius: 6, clip: 6, fill: "status-success-bg", border: "status-success" }, [
+    ui.row({ ...button, px: 10, gap: 6, label: MERGE_LABELS[method], onPress: view.Handler(props.onMerge) }, [
+      ui.icon("branch", { size: 14, color: "status-success" }),
+      ui.text(MERGE_LABELS[method], { weight: "medium", color: "status-success" }),
     ]),
-    props.hasMenu ? ui.box({ w: 1, fill: "status-info", opacity: 0.4 }) : null,
+    props.hasMenu ? ui.box({ w: 1, fill: "status-success", opacity: 0.4 }) : null,
     props.hasMenu
       ? ui.row(
           {
@@ -295,7 +291,7 @@ function mergeButton(view: View, pr: PullRequestDetail, props: MergeProps): UiNo
             menuTrigger: true,
             onPress: view.Handler(props.onMenu),
           },
-          [ui.icon("chevron-down", { size: 14, color: "status-info" })],
+          [ui.icon("chevron-down", { size: 14, color: "status-success" })],
         )
       : null,
   ])
