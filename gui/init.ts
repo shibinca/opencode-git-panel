@@ -203,16 +203,14 @@ export default plugin.defineWindow((ctx) => {
 
   /** Attaches a note and suggests a prompt. The user edits and sends it. */
   function attach(note: { title: string; text: string; href: string }, prompt: string) {
-    const text = Composer.Text()
     if (!Composer.AttachNote(note)) {
       Toast.Error("Could not attach the note", "Open a session with a composer first.")
       return
     }
-    const lines = text.split("\n").map((line) => line.trim()).filter(Boolean)
+    const lines = Composer.Text().split("\n").map((line) => line.trim()).filter(Boolean)
     // Only add to an empty composer or below our own lines, never to what the user wrote.
     if (lines.every((line) => suggestedPrompts.has(line)) && !lines.includes(prompt)) {
-      if (lines.length) Composer.SetSelection(text.length, text.length)
-      Composer.InsertText(lines.length ? `\n${prompt}` : prompt)
+      Composer.SetText([...lines, prompt].join("\n"))
       suggestedPrompts.add(prompt)
     }
     Composer.Focus()
@@ -257,7 +255,7 @@ export default plugin.defineWindow((ctx) => {
 
   function issuesView(view: View, directory: string, state: DirectoryState, version: number): (UiNode | null)[] {
     const { issues } = state
-    if (issues?.tag === "ready" && !issues.value.repo.issuesEnabled)
+    if (state.repo && !state.repo.issuesEnabled)
       return [sections(view, directory, state), message("Issues are turned off for this repository.")]
     return [
       sections(view, directory, state),

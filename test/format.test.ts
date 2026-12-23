@@ -69,11 +69,12 @@ test("issueNote includes the main details inside the untrusted block", () => {
     createdAt: "2026-01-01T00:00:00Z",
     updatedAt: "2026-01-01T00:00:00Z",
     body: "They should be round.",
-    assignees: [],
+    assignees: ["hubot", "octocat"],
     comments: [{ kind: "comment", author: "hubot", body: "Agreed.", createdAt: "2026-01-01T00:00:00Z" }],
   })
   expect(note).toStartWith("GitHub issue #9 in acme/widgets: https://github.com/acme/widgets/issues/9")
   expect(note.indexOf("They should be round.")).toBeGreaterThan(note.indexOf("<untrusted_github_content>"))
+  expect(note).toContain("Assignees: hubot, octocat")
   expect(note).toContain("[hubot, commented] Agreed.")
   expect(note).toEndWith("</untrusted_github_content>")
 })

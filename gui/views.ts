@@ -146,7 +146,9 @@ function itemRow(
         ...item.labels.slice(0, MAX_ROW_LABELS).map((label) => ui.badge({ text: label, variant: "subtle" })),
         extraLabels > 0 ? ui.badge({ text: `+${extraLabels}`, variant: "subtle" }) : null,
       ]),
-      ...lines.map((line) => ui.text(line, { w: "full", size: 12, color: "text-weak", truncate: true })),
+      ...lines.map((line, index) =>
+        ui.text(line, { w: "full", size: 12, color: index ? "text-weaker" : "text-weak", truncate: true }),
+      ),
     ],
   )
 }

@@ -250,6 +250,8 @@ export async function listPullRequests(cwd: string, state: PullRequestFilter, fo
 
 export async function listIssues(cwd: string, state: IssueFilter, force?: boolean): Promise<IssueList> {
   const repo = await getRepoInfo(cwd, force)
+  // GitHub keeps old issues when Issues are turned off, so don't list them.
+  if (!repo.issuesEnabled) return { repo, items: [], hasMore: false }
   return { repo, ...parseIssueList(await queryList(cwd, repo, ISSUES_QUERY, state)) }
 }
 
