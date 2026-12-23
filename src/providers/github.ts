@@ -16,21 +16,39 @@ import type {
 } from "../types.js"
 import { run } from "./exec.js"
 
-const REPO_TTL_MS = 60_000
+// The lookup takes longer than loading a list, and its result rarely changes. Refresh skips the cache.
+const REPO_TTL_MS = 5 * 60_000
 const repoCache = new Map<string, { repo: RepoInfo; expires: number }>()
+
+const PULL_REQUEST_NODE = `
+  number title state isDraft url author { login } headRefName baseRefName reviewDecision
+  additions deletions changedFiles createdAt updatedAt
+  comments { totalCount }
+  labels(first: 20) { nodes { name } }
+  commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }`
+
+const ISSUE_NODE = `
+  number title state url author { login } createdAt updatedAt
+  comments { totalCount }
+  labels(first: 20) { nodes { name } }`
+
+const SEARCH_QUERY = `
+query($searchQuery: String!) {
+  search(type: ISSUE, query: $searchQuery, first: 20) {
+    pageInfo { hasNextPage }
+    nodes {
+      ... on PullRequest { ${PULL_REQUEST_NODE} }
+      ... on Issue { ${ISSUE_NODE} }
+    }
+  }
+}`
 
 const PULL_REQUESTS_QUERY = `
 query($owner: String!, $name: String!, $states: [PullRequestState!]) {
   repository(owner: $owner, name: $name) {
     pullRequests(first: 20, states: $states, orderBy: { field: CREATED_AT, direction: DESC }) {
       pageInfo { hasNextPage }
-      nodes {
-        number title state isDraft url author { login } headRefName baseRefName reviewDecision
-        additions deletions changedFiles createdAt updatedAt
-        comments { totalCount }
-        labels(first: 20) { nodes { name } }
-        commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
-      }
+      nodes { ${PULL_REQUEST_NODE} }
     }
   }
 }`
@@ -40,11 +58,7 @@ query($owner: String!, $name: String!, $states: [IssueState!]) {
   repository(owner: $owner, name: $name) {
     issues(first: 20, states: $states, orderBy: { field: CREATED_AT, direction: DESC }) {
       pageInfo { hasNextPage }
-      nodes {
-        number title state url author { login } createdAt updatedAt
-        comments { totalCount }
-        labels(first: 20) { nodes { name } }
-      }
+      nodes { ${ISSUE_NODE} }
     }
   }
 }`
@@ -72,14 +86,13 @@ function mergeMethods(repo: any): MergeMethod[] {
   return methods.sort((a, b) => Number(isDefault(b)) - Number(isDefault(a)))
 }
 
-export function parseRepoView(json: string, currentBranch: string): RepoInfo {
+export function parseRepoView(json: string): RepoInfo {
   const data = JSON.parse(json)
   return {
     host: new URL(data.url).host,
     nameWithOwner: data.nameWithOwner,
     url: data.url,
     defaultBranch: data.defaultBranchRef?.name ?? "",
-    ...(currentBranch ? { currentBranch } : {}),
     isPrivate: data.isPrivate,
     issuesEnabled: data.hasIssuesEnabled,
     mergeMethods: mergeMethods(data),
@@ -119,7 +132,8 @@ function checkState(state: string | undefined): CheckState {
 }
 
 export function parsePullRequestList(json: string): Omit<PullRequestList, "repo"> {
-  const { nodes, pageInfo } = JSON.parse(json).data.repository.pullRequests
+  const { search, repository } = JSON.parse(json).data
+  const { nodes, pageInfo } = search ?? repository.pullRequests
   const items = nodes.map((node: any): PullRequestSummary => ({
     ...parseBase(node),
     labels: node.labels.nodes.map((label: any) => label.name),
@@ -228,7 +242,8 @@ function parseIssueBase(data: any) {
 }
 
 export function parseIssueList(json: string): Omit<IssueList, "repo"> {
-  const { nodes, pageInfo } = JSON.parse(json).data.repository.issues
+  const { search, repository } = JSON.parse(json).data
+  const { nodes, pageInfo } = search ?? repository.issues
   const items = nodes.map((node: any): IssueSummary => ({
     ...parseIssueBase(node),
     labels: node.labels.nodes.map((label: any) => label.name),
@@ -252,14 +267,15 @@ export function parseIssue(json: string): IssueDetail {
 export async function getRepoInfo(cwd: string, force = false): Promise<RepoInfo> {
   const cached = repoCache.get(cwd)
   if (cached && !force && cached.expires > Date.now()) return cached.repo
-  await run("git", ["rev-parse", "--show-toplevel"], cwd)
-  const [json, branch] = await Promise.all([
-    run("gh", ["repo", "view", "--json", REPO_FIELDS], cwd),
-    run("git", ["branch", "--show-current"], cwd),
-  ])
-  const repo = parseRepoView(json, branch.trim())
+  const repo = parseRepoView(await run("gh", ["repo", "view", "--json", REPO_FIELDS], cwd))
   repoCache.set(cwd, { repo, expires: Date.now() + REPO_TTL_MS })
   return repo
+}
+
+/** Adds the current branch while a list loads, so it is never out of date and costs no extra time. */
+async function withBranch(cwd: string, repo: RepoInfo, list: Promise<string>): Promise<{ repo: RepoInfo; json: string }> {
+  const [json, branch] = await Promise.all([list, run("git", ["branch", "--show-current"], cwd)])
+  return { repo: branch.trim() ? { ...repo, currentBranch: branch.trim() } : repo, json }
 }
 
 /** Runs one of the list queries. "all" leaves out the state filter. */
@@ -270,16 +286,48 @@ function queryList(cwd: string, repo: RepoInfo, query: string, state: string): P
   return run("gh", [...args, "-f", `query=${query}`], cwd)
 }
 
-export async function listPullRequests(cwd: string, state: PullRequestFilter, force?: boolean): Promise<PullRequestList> {
-  const repo = await getRepoInfo(cwd, force)
-  return { repo, ...parsePullRequestList(await queryList(cwd, repo, PULL_REQUESTS_QUERY, state)) }
+/** Builds a GitHub search. In a search, "closed" includes merged pull requests, so leave those out. */
+export function searchText(repo: string, type: "pr" | "issue", state: string, text: string): string {
+  const filter = state === "all" ? "" : state === "closed" && type === "pr" ? "is:closed is:unmerged" : `is:${state}`
+  return [`repo:${repo}`, `is:${type}`, filter, "sort:created-desc", text.trim()].filter(Boolean).join(" ")
 }
 
-export async function listIssues(cwd: string, state: IssueFilter, force?: boolean): Promise<IssueList> {
-  const repo = await getRepoInfo(cwd, force)
+/** The user can type any qualifier, such as `repo:` or `is:issue`, so keep only results of this repository and type. */
+export function filterSearch(json: string, repo: string, type: "pr" | "issue"): string {
+  const { pageInfo, nodes } = JSON.parse(json).data.search
+  const path = `/${repo}/${type === "pr" ? "pull" : "issues"}/`.toLowerCase()
+  const kept = nodes.filter((node: any) => node?.url && new URL(node.url).pathname.toLowerCase().startsWith(path))
+  return JSON.stringify({ data: { search: { pageInfo, nodes: kept } } })
+}
+
+async function search(cwd: string, repo: RepoInfo, type: "pr" | "issue", state: string, text: string): Promise<string> {
+  const searchQuery = searchText(repo.nameWithOwner, type, state, text)
+  const args = ["api", "graphql", "--hostname", repo.host, "-f", `searchQuery=${searchQuery}`, "-f", `query=${SEARCH_QUERY}`]
+  return filterSearch(await run("gh", args, cwd), repo.nameWithOwner, type)
+}
+
+export async function listPullRequests(
+  cwd: string,
+  state: PullRequestFilter,
+  text = "",
+  force?: boolean,
+): Promise<PullRequestList> {
+  const found = await getRepoInfo(cwd, force)
+  const query = text.trim() ? search(cwd, found, "pr", state, text) : queryList(cwd, found, PULL_REQUESTS_QUERY, state)
+  const { repo, json } = await withBranch(cwd, found, query)
+  return { repo, ...parsePullRequestList(json) }
+}
+
+export async function listIssues(cwd: string, state: IssueFilter, text = "", force?: boolean): Promise<IssueList> {
+  const found = await getRepoInfo(cwd, force)
   // GitHub keeps old issues when Issues are turned off, so don't list them.
-  if (!repo.issuesEnabled) return { repo, items: [], hasMore: false }
-  return { repo, ...parseIssueList(await queryList(cwd, repo, ISSUES_QUERY, state)) }
+  if (!found.issuesEnabled) {
+    const { repo } = await withBranch(cwd, found, Promise.resolve(""))
+    return { repo, items: [], hasMore: false }
+  }
+  const query = text.trim() ? search(cwd, found, "issue", state, text) : queryList(cwd, found, ISSUES_QUERY, state)
+  const { repo, json } = await withBranch(cwd, found, query)
+  return { repo, ...parseIssueList(json) }
 }
 
 export async function getIssue(cwd: string, number: number): Promise<IssueDetail> {

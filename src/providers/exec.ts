@@ -14,6 +14,14 @@ export class GitPanelError extends Error {
 export function classifyError(stderr: string): GitPanelError {
   if (/not a git repository/i.test(stderr))
     return new GitPanelError("not_a_git_repo", "This folder is not a Git repository.")
+  // This message also mentions `gh auth login`, so check it first.
+  if (/no git remotes found|none of the git remotes/i.test(stderr))
+    return new GitPanelError("command_failed", "This repository has no GitHub remote.")
+  if (/Could not resolve to a Repository/i.test(stderr))
+    return new GitPanelError(
+      "repo_inaccessible",
+      "The active `gh` account can't access this repository. Run `gh auth switch` in your terminal, then click Refresh.",
+    )
   if (/gh auth login|not logged into any|HTTP 401/i.test(stderr))
     return new GitPanelError("not_authenticated", "Run `gh auth login` in your terminal, then click Refresh.")
   if (/Could not resolve to (a PullRequest|an issue)/i.test(stderr))

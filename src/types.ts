@@ -132,4 +132,4 @@ export interface IssueList {
   hasMore: boolean
 }
 
-export type ErrorCode = "not_a_git_repo" | "cli_not_found" | "not_authenticated" | "not_found" | "command_failed"
+export type ErrorCode = "not_a_git_repo" | "cli_not_found" | "not_authenticated" | "repo_inaccessible" | "not_found" | "command_failed"
