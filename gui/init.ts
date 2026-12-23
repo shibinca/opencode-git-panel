@@ -62,9 +62,6 @@ type DirectoryState = {
  */
 type RpcBody<T> = { output?: T; type?: string; message?: string }
 
-const REVIEW_PROMPT = "Review this pull request for bugs, risky changes and missing tests."
-const INVESTIGATE_PROMPT = "Investigate this issue, find the likely cause and suggest a fix."
-
 // The server allows 25 seconds per command and runs up to three in a row.
 const RPC_TIMEOUT_SECONDS = 90
 
@@ -78,6 +75,8 @@ export default plugin.defineWindow((ctx) => {
 
   const changed = ctx.CreateSignal()
   const states = new Map<string, DirectoryState>()
+  /** Every prompt line the panel has added to a composer. */
+  const suggestedPrompts = new Set<string>()
 
   async function call<T>(directory: string, method: string, input: object): Promise<Load<T>> {
     const send = () =>
@@ -204,22 +203,33 @@ export default plugin.defineWindow((ctx) => {
 
   /** Attaches a note and suggests a prompt. The user edits and sends it. */
   function attach(note: { title: string; text: string; href: string }, prompt: string) {
-    const isEmpty = !Composer.Text().trim()
+    const text = Composer.Text()
     if (!Composer.AttachNote(note)) {
       Toast.Error("Could not attach the note", "Open a session with a composer first.")
       return
     }
-    // Leave alone anything the user is already writing.
-    if (isEmpty) Composer.InsertText(prompt)
+    const lines = text.split("\n").map((line) => line.trim()).filter(Boolean)
+    // Only add to an empty composer or below our own lines, never to what the user wrote.
+    if (lines.every((line) => suggestedPrompts.has(line)) && !lines.includes(prompt)) {
+      if (lines.length) Composer.SetSelection(text.length, text.length)
+      Composer.InsertText(lines.length ? `\n${prompt}` : prompt)
+      suggestedPrompts.add(prompt)
+    }
     Composer.Focus()
   }
 
   function attachPullRequest(repo: RepoInfo, pr: PullRequestDetail) {
-    attach({ title: `PR #${pr.number}: ${pr.title}`, text: pullRequestNote(repo, pr), href: pr.url }, REVIEW_PROMPT)
+    attach(
+      { title: `PR #${pr.number}: ${pr.title}`, text: pullRequestNote(repo, pr), href: pr.url },
+      `Review pull request #${pr.number} for bugs, risky changes and missing tests.`,
+    )
   }
 
   function attachIssue(repo: RepoInfo, issue: IssueDetail) {
-    attach({ title: `Issue #${issue.number}: ${issue.title}`, text: issueNote(repo, issue), href: issue.url }, INVESTIGATE_PROMPT)
+    attach(
+      { title: `Issue #${issue.number}: ${issue.title}`, text: issueNote(repo, issue), href: issue.url },
+      `Investigate issue #${issue.number}, find the likely cause and suggest a fix.`,
+    )
   }
 
   function backButton(view: View, onBack: () => void): UiNode {
