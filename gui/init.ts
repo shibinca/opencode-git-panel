@@ -15,6 +15,7 @@ import type { DetailTab, IssueTab, Section } from "./views"
 import {
   ISSUE_FILTERS,
   PULL_REQUEST_FILTERS,
+  commentBox,
   commentsTab,
   diffTab,
   filterBar,
@@ -77,6 +78,13 @@ export default plugin.defineWindow((ctx) => {
   const states = new Map<string, DirectoryState>()
   /** Every prompt line the panel has added to a composer. */
   const suggestedPrompts = new Set<string>()
+
+  /** The comment box. It holds the draft of one item at a time; `drafts` keeps the others. */
+  const commentEditor = ctx.CreateEditor()
+  const drafts = new Map<string, string>()
+  let activeDraft = ""
+  /** Items with a comment on its way to GitHub. */
+  const posting = new Set<string>()
 
   async function call<T>(directory: string, method: string, input: object): Promise<Load<T>> {
     const send = () =>
@@ -227,6 +235,43 @@ export default plugin.defineWindow((ctx) => {
     attach(
       { title: `Issue #${issue.number}: ${issue.title}`, text: issueNote(repo, issue), href: issue.url },
       `Investigate issue #${issue.number}, find the likely cause and suggest a fix.`,
+    )
+  }
+
+  function postComment(directory: string, state: DirectoryState, number: number, key: string) {
+    const body = commentEditor.Text().trim()
+    if (!body || posting.has(key)) return
+    posting.add(key)
+    changed.Fire()
+    task.spawn(async () => {
+      const result = await call<object>(directory, "addComment", { number, body })
+      posting.delete(key)
+      if (result.tag === "ready") {
+        drafts.delete(key)
+        if (activeDraft === key) commentEditor.SetText("")
+        if ((state.selectedIssue ?? state.selected)?.number === number) refresh(directory, state)
+      } else if (result.tag === "error") {
+        // After a timeout the comment may exist, so never retry automatically.
+        Toast.Error("Could not post the comment", `${result.message} Refresh before trying again, in case it was posted.`)
+      }
+      changed.Fire()
+    })
+  }
+
+  /** The comment box of the open item, or nothing outside its Comments tab. */
+  function commentBoxView(view: View, directory: string, state: DirectoryState, version: number): UiNode | null {
+    const selected = state.selectedIssue ?? state.selected
+    if (selected?.tab !== "comments" || selected.detail.tag !== "ready") return null
+    const { number } = selected
+    // Pull requests and issues never share a number.
+    const key = `${directory}#${number}`
+    if (activeDraft !== key) {
+      drafts.set(activeDraft, commentEditor.Text())
+      activeDraft = key
+      commentEditor.SetText(drafts.get(key) ?? "")
+    }
+    return view.Memo("comment-box", `${key}:${version}:${commentEditor.Version()}`, () =>
+      commentBox(view, commentEditor, posting.has(key), () => postComment(directory, state, number, key)),
     )
   }
 
@@ -412,17 +457,21 @@ export default plugin.defineWindow((ctx) => {
       const { directory } = props
       const version = changed.Version()
       const state = states.get(directory) ?? open(directory)
-      return view.Memo("panel", `${directory}:${version}`, () =>
-        ui.col({ w: "full", h: "full", fill: "bg-base" }, [
-          header(view, {
-            repo: state.repo,
-            loading: isLoading(state),
-            onRefresh: () => refresh(directory, state),
-            onOpen: openUrl,
-          }),
-          ...content(view, directory, state, version),
-        ]),
-      )
+      return ui.col({ w: "full", h: "full", fill: "bg-base" }, [
+        view.Memo("panel", `${directory}:${version}`, () =>
+          ui.col({ w: "full", grow: 1, minH: 0 }, [
+            header(view, {
+              repo: state.repo,
+              loading: isLoading(state),
+              onRefresh: () => refresh(directory, state),
+              onOpen: openUrl,
+            }),
+            ...content(view, directory, state, version),
+          ]),
+        ),
+        // Outside the panel's memo, so typing only redraws the box.
+        commentBoxView(view, directory, state, version),
+      ])
     },
   })
 })

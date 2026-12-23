@@ -363,6 +363,33 @@ export function commentsTab(view: View, comments: Comment[], version: number, on
   })
 }
 
+export function commentBox(view: View, editor: Editor, posting: boolean, onSubmit: () => void): UiNode {
+  return ui.col({ w: "full", px: 16, py: 12, gap: 8 }, [
+    ui.field({
+      key: "comment",
+      editor,
+      label: "Comment",
+      placeholder: "Add a comment…",
+      multiline: true,
+      readOnly: posting,
+      w: "full",
+      minH: 64,
+      maxH: 200,
+      onSubmit: view.Handler(onSubmit),
+    }),
+    ui.row({ w: "full" }, [
+      ui.button({
+        text: "Comment",
+        size: "small",
+        variant: "primary",
+        loading: posting,
+        disabled: !editor.Text().trim(),
+        onPress: view.Handler(onSubmit),
+      }),
+    ]),
+  ])
+}
+
 export function diffTab(diff: DiffDocument, omittedFiles: number): (UiNode | null)[] {
   return [
     omittedFiles > 0 ? message(`${omittedFiles} files are too large or too many to show here. Open the pull request in the browser to see them.`) : null,

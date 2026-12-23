@@ -23,10 +23,10 @@ export function classifyError(stderr: string): GitPanelError {
   return new GitPanelError("command_failed", stderr.trim().slice(0, 500) || "The command failed.")
 }
 
-/** Runs a command without a shell and returns its stdout. */
-export function run(command: "git" | "gh", args: string[], cwd: string): Promise<string> {
+/** Runs a command without a shell, passing it `stdin` if given, and returns its stdout. */
+export function run(command: "git" | "gh", args: string[], cwd: string, stdin?: string): Promise<string> {
   return new Promise((resolve, reject) => {
-    execFile(
+    const child = execFile(
       command,
       args,
       {
@@ -45,5 +45,9 @@ export function run(command: "git" | "gh", args: string[], cwd: string): Promise
         reject(classifyError(stderr || error.message))
       },
     )
+    if (stdin === undefined) return
+    // A command that exits early closes its stdin. The callback above reports why.
+    child.stdin?.on("error", () => {})
+    child.stdin?.end(stdin)
   })
 }

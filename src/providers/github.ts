@@ -261,6 +261,13 @@ export async function getIssue(cwd: string, number: number): Promise<IssueDetail
   return parseIssue(await run("gh", ["issue", "view", String(number), "-R", repoFlag, "--json", ISSUE_FIELDS], cwd))
 }
 
+/** Comments on a pull request or an issue. GitHub numbers them together and uses one endpoint for both. */
+export async function addComment(cwd: string, number: number, body: string): Promise<void> {
+  const repo = await getRepoInfo(cwd)
+  const path = `repos/${repo.nameWithOwner}/issues/${number}/comments`
+  await run("gh", ["api", "--method", "POST", "--hostname", repo.host, path, "-F", "body=@-"], cwd, body)
+}
+
 export async function getPullRequest(cwd: string, number: number): Promise<PullRequestDetail> {
   const repo = await getRepoInfo(cwd)
   const inlinePath = `repos/${repo.nameWithOwner}/pulls/${number}/comments?per_page=100`
