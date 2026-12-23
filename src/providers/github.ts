@@ -1,7 +1,9 @@
 import type {
   CheckState,
   CheckSummary,
+  Comment,
   PullRequestDetail,
+  PullRequestDiff,
   PullRequestFilter,
   PullRequestList,
   PullRequestSummary,
@@ -29,7 +31,12 @@ query($owner: String!, $name: String!, $states: [PullRequestState!]) {
 }`
 
 const DETAIL_FIELDS =
-  "number,title,state,isDraft,url,author,headRefName,baseRefName,labels,reviewDecision,additions,deletions,changedFiles,createdAt,updatedAt,body,mergeable,statusCheckRollup,files"
+  "number,title,state,isDraft,url,author,headRefName,baseRefName,labels,reviewDecision,additions,deletions,changedFiles,createdAt,updatedAt,body,mergeable,statusCheckRollup,files,comments,reviews"
+
+// Desktop's `Diff.FromPatch` throws above 64 files, 10,000 lines in a file, or 2 MiB.
+const MAX_DIFF_FILES = 64
+const MAX_DIFF_FILE_LINES = 10_000
+const MAX_DIFF_BYTES = 1_500_000
 
 export function parseRepoView(json: string, currentBranch: string): RepoInfo {
   const data = JSON.parse(json)
@@ -44,6 +51,11 @@ export function parseRepoView(json: string, currentBranch: string): RepoInfo {
   }
 }
 
+/** Deleted accounts have no user. GitHub shows them as "ghost". */
+function login(user: any): string {
+  return user?.login || "ghost"
+}
+
 /** The fields that GraphQL and `gh pr view` return in the same shape. */
 function parseBase(data: any) {
   return {
@@ -52,8 +64,7 @@ function parseBase(data: any) {
     state: data.state,
     isDraft: data.isDraft,
     url: data.url,
-    // Deleted accounts have no author. GitHub shows them as "ghost".
-    author: data.author?.login || "ghost",
+    author: login(data.author),
     headRefName: data.headRefName,
     baseRefName: data.baseRefName,
     reviewDecision: data.reviewDecision ?? "",
@@ -96,7 +107,55 @@ export function summarizeChecks(checks: any[]): CheckSummary {
   return { state, ...summary }
 }
 
-export function parsePullRequest(json: string): PullRequestDetail {
+/** Merges conversation comments, reviews and inline comments, oldest first. */
+function parseComments(comments: any[], reviews: any[], inline: any[]): Comment[] {
+  return [
+    ...comments
+      .filter((comment) => !comment.isMinimized)
+      .map((comment): Comment => ({
+        kind: "comment",
+        author: login(comment.author),
+        body: comment.body,
+        createdAt: comment.createdAt,
+      })),
+    ...reviews
+      // Skip unsubmitted reviews, and empty ones that only group inline comments.
+      .filter((review) => review.state !== "PENDING" && (review.body || review.state !== "COMMENTED"))
+      .map((review): Comment => ({
+        kind: "review",
+        author: login(review.author),
+        body: review.body,
+        createdAt: review.submittedAt,
+        reviewState: review.state,
+      })),
+    ...inline.map((comment): Comment => ({
+      kind: "inline",
+      author: login(comment.user),
+      body: comment.body,
+      createdAt: comment.created_at,
+      path: comment.path,
+      ...(comment.line ? { line: comment.line } : {}),
+    })),
+  ].sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt))
+}
+
+/** Keeps the files that Desktop can show, always cutting between files. */
+export function limitDiff(diff: string): PullRequestDiff {
+  // Lines of code start with a space, "+" or "-", so this only matches file headers.
+  const files = diff.split(/^(?=diff --git )/m).filter((file) => file.startsWith("diff --git "))
+  const kept: string[] = []
+  let bytes = 0
+  for (const file of files) {
+    const size = Buffer.byteLength(file)
+    if (kept.length === MAX_DIFF_FILES || bytes + size > MAX_DIFF_BYTES) continue
+    if (file.split("\n").length > MAX_DIFF_FILE_LINES) continue
+    kept.push(file)
+    bytes += size
+  }
+  return { patch: kept.join(""), omittedFiles: files.length - kept.length }
+}
+
+export function parsePullRequest(json: string, inlineJson: string): PullRequestDetail {
   const data = JSON.parse(json)
   return {
     ...parseBase(data),
@@ -105,6 +164,7 @@ export function parsePullRequest(json: string): PullRequestDetail {
     mergeable: data.mergeable,
     checks: summarizeChecks(data.statusCheckRollup ?? []),
     files: data.files.map((file: any) => ({ path: file.path, additions: file.additions, deletions: file.deletions })),
+    comments: parseComments(data.comments, data.reviews, JSON.parse(inlineJson)),
   }
 }
 
@@ -117,7 +177,7 @@ export async function getRepoInfo(cwd: string, force = false): Promise<RepoInfo>
     run("gh", ["repo", "view", "--json", "nameWithOwner,url,defaultBranchRef,isPrivate,hasIssuesEnabled"], cwd),
     run("git", ["branch", "--show-current"], cwd),
   ])
-  const repo = parseRepoView(json, branch)
+  const repo = parseRepoView(json, branch.trim())
   repoCache.set(cwd, { repo, expires: Date.now() + REPO_TTL_MS })
   return repo
 }
@@ -133,6 +193,16 @@ export async function listPullRequests(cwd: string, state: PullRequestFilter, fo
 
 export async function getPullRequest(cwd: string, number: number): Promise<PullRequestDetail> {
   const repo = await getRepoInfo(cwd)
+  const inlinePath = `repos/${repo.nameWithOwner}/pulls/${number}/comments?per_page=100`
+  const [json, inlineJson] = await Promise.all([
+    run("gh", ["pr", "view", String(number), "-R", `${repo.host}/${repo.nameWithOwner}`, "--json", DETAIL_FIELDS], cwd),
+    run("gh", ["api", "--hostname", repo.host, inlinePath, "--paginate"], cwd),
+  ])
+  return parsePullRequest(json, inlineJson)
+}
+
+export async function getPullRequestDiff(cwd: string, number: number): Promise<PullRequestDiff> {
+  const repo = await getRepoInfo(cwd)
   const repoFlag = `${repo.host}/${repo.nameWithOwner}`
-  return parsePullRequest(await run("gh", ["pr", "view", String(number), "-R", repoFlag, "--json", DETAIL_FIELDS], cwd))
+  return limitDiff(await run("gh", ["pr", "diff", String(number), "-R", repoFlag, "--color", "never"], cwd))
 }

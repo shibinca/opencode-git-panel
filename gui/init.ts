@@ -1,10 +1,28 @@
 import plugin from "@opencode/plugin"
 import ui from "@opencode/ui"
-import type { PullRequestDetail, PullRequestFilter, PullRequestList, RepoInfo } from "../src/types"
+import type { PullRequestDetail, PullRequestDiff, PullRequestFilter, PullRequestList, RepoInfo } from "../src/types"
 import { isWebUrl, pullRequestNote, reviewPrompt } from "./format"
-import { filterBar, header, message, pullRequestDetail, pullRequestList } from "./views"
+import type { DetailTab } from "./views"
+import {
+  commentsTab,
+  diffTab,
+  filterBar,
+  header,
+  message,
+  overviewTab,
+  pullRequestHeader,
+  pullRequestList,
+} from "./views"
 
 type Load<T> = { tag: "loading" } | { tag: "ready"; value: T } | { tag: "error"; message: string }
+
+type Selected = {
+  number: number
+  tab: DetailTab
+  detail: Load<PullRequestDetail>
+  /** Loaded when the Diff tab is first opened. */
+  diff?: Load<{ document: DiffDocument; omittedFiles: number }>
+}
 
 type DirectoryState = {
   /** Kept while the list reloads, so the header stays in place. */
@@ -12,7 +30,7 @@ type DirectoryState = {
   filter: PullRequestFilter
   list: Load<PullRequestList>
   /** The open pull request. Without one, the panel shows the list. */
-  selected?: { number: number; detail: Load<PullRequestDetail> }
+  selected?: Selected
 }
 
 /**
@@ -30,6 +48,7 @@ export default plugin.defineWindow((ctx) => {
   const Composer = ctx.GetService("Composer")
   const System = ctx.GetService("System")
   const Toast = ctx.GetService("Toast")
+  const Diff = ctx.GetService("Diff")
 
   const changed = ctx.CreateSignal()
   const states = new Map<string, DirectoryState>()
@@ -64,9 +83,37 @@ export default plugin.defineWindow((ctx) => {
     })
   }
 
-  function loadDetail(directory: string, state: DirectoryState, number: number) {
-    const selected: NonNullable<DirectoryState["selected"]> = { number, detail: { tag: "loading" } }
+  /** Leaves the open pull request and frees its diff. */
+  function closeDetail(state: DirectoryState) {
+    if (state.selected?.diff?.tag === "ready") state.selected.diff.value.document.Close()
+    state.selected = undefined
+  }
+
+  function loadDiff(directory: string, state: DirectoryState, selected: Selected) {
+    selected.diff = { tag: "loading" }
+    task.spawn(async () => {
+      const result = await call<PullRequestDiff>(directory, "getPullRequestDiff", { number: selected.number })
+      if (state.selected !== selected) return
+      try {
+        selected.diff =
+          result.tag === "ready"
+            ? {
+                tag: "ready",
+                value: { document: Diff.FromPatch(result.value.patch), omittedFiles: result.value.omittedFiles },
+              }
+            : result
+      } catch (error) {
+        selected.diff = { tag: "error", message: `Could not show this diff. ${error}` }
+      }
+      changed.Fire()
+    })
+  }
+
+  function loadDetail(directory: string, state: DirectoryState, number: number, tab: DetailTab = "overview") {
+    closeDetail(state)
+    const selected: Selected = { number, tab, detail: { tag: "loading" } }
     state.selected = selected
+    if (tab === "diff") loadDiff(directory, state, selected)
     task.spawn(async () => {
       const result = await call<{ detail: PullRequestDetail }>(directory, "getPullRequest", { number })
       if (state.selected !== selected) return
@@ -87,7 +134,9 @@ export default plugin.defineWindow((ctx) => {
     if (!connected) return
     states.forEach((state, directory) => {
       if (state.list.tag === "error") loadList(directory, state)
-      if (state.selected?.detail.tag === "error") loadDetail(directory, state, state.selected.number)
+      const { selected } = state
+      if (selected?.detail.tag === "error" || selected?.diff?.tag === "error")
+        loadDetail(directory, state, selected.number, selected.tab)
     })
     changed.Fire()
   })
@@ -138,8 +187,23 @@ export default plugin.defineWindow((ctx) => {
     ]
   }
 
-  function detailView(view: View, state: DirectoryState, detail: Load<PullRequestDetail>): (UiNode | null)[] {
+  function tabView(view: View, selected: Selected, pr: PullRequestDetail, version: number): (UiNode | null)[] {
+    if (selected.tab === "overview") return [overviewTab(view, pr, openUrl)]
+    if (selected.tab === "comments") return [commentsTab(view, pr.comments, version, openUrl)]
+    const { diff } = selected
+    if (diff?.tag === "ready") return diffTab(diff.value.document, diff.value.omittedFiles)
+    return [message(diff?.tag === "error" ? diff.message : "Loading diff…")]
+  }
+
+  function detailView(
+    view: View,
+    directory: string,
+    state: DirectoryState,
+    selected: Selected,
+    version: number,
+  ): (UiNode | null)[] {
     const { repo } = state
+    const { detail } = selected
     return [
       ui.row({ w: "full", px: 16, pb: 8 }, [
         ui.button({
@@ -148,20 +212,29 @@ export default plugin.defineWindow((ctx) => {
           size: "small",
           variant: "ghost",
           onPress: view.Handler(() => {
-            state.selected = undefined
+            closeDetail(state)
             changed.Fire()
           }),
         }),
       ]),
       detail.tag === "loading" ? message("Loading pull request…") : null,
       detail.tag === "error" ? message(detail.message) : null,
-      detail.tag === "ready" && repo
-        ? pullRequestDetail(view, detail.value, {
-            onAttach: () => attach(repo, detail.value),
-            onReview: () => attach(repo, detail.value, reviewPrompt(repo, detail.value)),
-            onOpen: openUrl,
-          })
-        : null,
+      ...(detail.tag === "ready" && repo
+        ? [
+            pullRequestHeader(view, detail.value, {
+              tab: selected.tab,
+              onTab: (tab) => {
+                selected.tab = tab
+                if (tab === "diff" && !selected.diff) loadDiff(directory, state, selected)
+                changed.Fire()
+              },
+              onAttach: () => attach(repo, detail.value),
+              onReview: () => attach(repo, detail.value, reviewPrompt(repo, detail.value)),
+              onOpen: openUrl,
+            }),
+            ...tabView(view, selected, detail.value, version),
+          ]
+        : []),
     ]
   }
 
@@ -186,15 +259,17 @@ export default plugin.defineWindow((ctx) => {
         ui.col({ w: "full", h: "full", fill: "bg-base" }, [
           header(view, {
             repo: state.repo,
-            loading: (selected?.detail ?? state.list).tag === "loading",
+            loading: selected
+              ? selected.detail.tag === "loading" || selected.diff?.tag === "loading"
+              : state.list.tag === "loading",
             onRefresh: () => {
-              if (selected) loadDetail(directory, state, selected.number)
+              if (selected) loadDetail(directory, state, selected.number, selected.tab)
               else loadList(directory, state, true)
               changed.Fire()
             },
             onOpen: openUrl,
           }),
-          ...(selected ? detailView(view, state, selected.detail) : listView(view, directory, state, version)),
+          ...(selected ? detailView(view, directory, state, selected, version) : listView(view, directory, state, version)),
         ]),
       )
     },

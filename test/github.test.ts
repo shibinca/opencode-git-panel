@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { tmpdir } from "node:os"
 import { classifyError } from "../src/providers/exec"
-import { getRepoInfo, parsePullRequest, parsePullRequestList, parseRepoView, summarizeChecks } from "../src/providers/github"
+import { getRepoInfo, limitDiff, parsePullRequest, parsePullRequestList, parseRepoView, summarizeChecks } from "../src/providers/github"
 
 // Captured from gh 2.87.2 and git 2.53.0.
 const REPO_VIEW =
@@ -70,8 +70,28 @@ describe("pull requests", () => {
       mergeable: "MERGEABLE",
       statusCheckRollup: [],
       files: [{ path: "a.ts", additions: 1, deletions: 0 }],
+      comments: [
+        { author: { login: "hubot" }, body: "Last", createdAt: "2026-01-04T00:00:00Z", isMinimized: false },
+        { author: { login: "spam" }, body: "Hidden", createdAt: "2026-01-04T00:00:00Z", isMinimized: true },
+      ],
+      reviews: [
+        { author: { login: "hubot" }, body: "", state: "COMMENTED", submittedAt: "2026-01-01T00:00:00Z" },
+        { author: null, body: "", state: "APPROVED", submittedAt: "2026-01-03T00:00:00Z" },
+        { author: { login: "me" }, body: "Draft", state: "PENDING", submittedAt: null },
+      ],
     })
-    expect(parsePullRequest(json)).toMatchObject({
+    const inline = JSON.stringify([
+      { user: { login: "octocat" }, body: "Typo", created_at: "2026-01-02T00:00:00Z", path: "a.ts", line: 4 },
+      { user: { login: "octocat" }, body: "Old", created_at: "2026-01-02T01:00:00Z", path: "a.ts", line: null },
+    ])
+    const detail = parsePullRequest(json, inline)
+    expect(detail.comments).toEqual([
+      { kind: "inline", author: "octocat", body: "Typo", createdAt: "2026-01-02T00:00:00Z", path: "a.ts", line: 4 },
+      { kind: "inline", author: "octocat", body: "Old", createdAt: "2026-01-02T01:00:00Z", path: "a.ts" },
+      { kind: "review", author: "ghost", body: "", createdAt: "2026-01-03T00:00:00Z", reviewState: "APPROVED" },
+      { kind: "comment", author: "hubot", body: "Last", createdAt: "2026-01-04T00:00:00Z" },
+    ])
+    expect(detail).toMatchObject({
       author: "octocat",
       labels: ["bug"],
       checks: { state: "none" },
@@ -88,6 +108,27 @@ describe("pull requests", () => {
     expect(summarizeChecks([passed, skipped])).toEqual({ state: "success", passed: 2, failed: 0, pending: 0 })
     expect(summarizeChecks([passed, running, pending])).toEqual({ state: "pending", passed: 1, failed: 0, pending: 2 })
     expect(summarizeChecks([passed, running, failed])).toEqual({ state: "failure", passed: 1, failed: 1, pending: 1 })
+  })
+})
+
+describe("limitDiff", () => {
+  const file = (name: string, lines = 1) =>
+    `diff --git a/${name} b/${name}\n--- a/${name}\n+++ b/${name}\n@@ -0,0 +1,${lines} @@\n${"+x\n".repeat(lines)}`
+
+  test("keeps a small diff unchanged", () => {
+    const diff = file("a") + file("b")
+    expect(limitDiff(diff)).toEqual({ patch: diff, omittedFiles: 0 })
+    expect(limitDiff("")).toEqual({ patch: "", omittedFiles: 0 })
+  })
+
+  test("does not split on code that looks like a file header", () => {
+    const diff = `${file("a")}+diff --git a/x b/x\n`
+    expect(limitDiff(diff)).toEqual({ patch: diff, omittedFiles: 0 })
+  })
+
+  test("omits what Desktop cannot show", () => {
+    expect(limitDiff(file("a") + file("lock", 10_001) + file("b"))).toEqual({ patch: file("a") + file("b"), omittedFiles: 1 })
+    expect(limitDiff(file("a").repeat(70)).omittedFiles).toBe(6)
   })
 })
 

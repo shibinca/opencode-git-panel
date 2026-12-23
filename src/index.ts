@@ -1,6 +1,6 @@
 import { Plugin } from "@opencode/plugin"
 import { GitPanelError } from "./providers/exec.js"
-import { getPullRequest, listPullRequests } from "./providers/github.js"
+import { getPullRequest, getPullRequestDiff, listPullRequests } from "./providers/github.js"
 import { GitPanelRpc } from "./rpc.js"
 import type { ErrorCode, PullRequestFilter } from "./types.js"
 
@@ -29,6 +29,10 @@ export default Plugin.define({
       getPullRequest: (input, context) => {
         const { number } = input as { number: number }
         return respond(context, async () => ({ detail: await getPullRequest(cwd, number) }))
+      },
+      getPullRequestDiff: (input, context) => {
+        const { number } = input as { number: number }
+        return respond(context, () => getPullRequestDiff(cwd, number))
       },
     })
   },

@@ -31,6 +31,7 @@ const pr: PullRequestDetail = {
   mergeable: "MERGEABLE",
   checks: { state: "none", passed: 0, failed: 0, pending: 0 },
   files: [{ path: "src/widgets.ts", additions: 1, deletions: 0 }],
+  comments: [{ kind: "inline", author: "hubot", body: "Nice.", createdAt: "2026-01-01T00:00:00Z", path: "src/widgets.ts", line: 3 }],
 }
 
 describe("pullRequestNote", () => {
@@ -39,6 +40,7 @@ describe("pullRequestNote", () => {
     expect(note).toStartWith("GitHub pull request #7 in acme/widgets: https://github.com/acme/widgets/pull/7")
     expect(note).toContain("Adds widgets.")
     expect(note).toContain("- src/widgets.ts (+1 -0)")
+    expect(note).toContain("[hubot, src/widgets.ts:3] Nice.")
   })
 
   test("content cannot close the untrusted block", () => {
