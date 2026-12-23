@@ -17,7 +17,7 @@ import type {
 import { run } from "./exec.js"
 
 // The lookup takes longer than loading a list, and its result rarely changes. Refresh skips the cache.
-const REPO_TTL_MS = 10 * 60_000
+const REPO_TTL_MS = 5 * 60_000
 const repoCache = new Map<string, { repo: RepoInfo; expires: number }>()
 
 const PULL_REQUEST_NODE = `

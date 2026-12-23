@@ -376,7 +376,7 @@ Match real captured `gh` stderr strings (saved under `test/fixtures/`):
 
 ### 5.5 Caching & Timeouts
 
-> **As built in Slice 2:** only the repo lookup is cached (10 minutes, in `src/providers/github.ts`), because every call needs it and it takes longer than loading a list. **Refresh** skips the cache. Coming back to a list older than 30 seconds, or after changing something on GitHub, reloads it while the old one stays on screen. The GUI keeps loaded lists in memory, so there is no `src/cache.ts`. Add the caching below only if it proves necessary.
+> **As built in Slice 2:** only the repo lookup is cached (5 minutes, in `src/providers/github.ts`), because every call needs it and it takes longer than loading a list. **Refresh** skips the cache. Coming back to a list older than 30 seconds, or after changing something on GitHub, reloads it while the old one stays on screen. The GUI keeps loaded lists in memory, so there is no `src/cache.ts`. Add the caching below only if it proves necessary.
 
 - Omitted in Slice 1 (Spike). Added once PR listing is wired up as a simple in-memory TTL `Map` keyed by `(directory, method, paramsHash)`:
   - `getRepoInfo`: 60s TTL
