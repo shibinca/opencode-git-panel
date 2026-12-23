@@ -296,7 +296,7 @@ RPC ID: **`"git-panel"`**
 | `getRepoInfo` | `{ force?: boolean }` | `{ repo: RepoInfo }` | Resolves canonical repo once (respecting `gh repo set-default` / `upstream` on forks). |
 | `listPullRequests` | `{ state?: "open" \| "closed" \| "merged" \| "all", query?: string, limit?: number, force?: boolean }` | `{ items: PullRequestSummary[], repo: RepoInfo }` | Uses single GraphQL query (~30 KB for 50 PRs). Defaults: `state: "open"`. As built: returns the newest 20 plus `hasMore`, because load time grows with the number fetched (about 2-3s for 20 vs 3-5s for 50). |
 | `getPullRequest` | `{ number: number, force?: boolean }` | `{ detail: PullRequestDetail }` | Full PR body, detailed check counts, changed files, conversation & inline review comments. |
-| `getPullRequestDiff` | `{ number: number, force?: boolean }` | `{ diff: PullRequestDiff }` | Net unified diff (`gh pr diff <num>`, without `--patch`), truncated cleanly at a `diff --git ` file boundary if > 1.5 MiB. |
+| `getPullRequestDiff` | `{ number: number, force?: boolean }` | `{ diff: PullRequestDiff }` | Net unified diff (`gh pr diff <num>`, without `--patch`), without the files Desktop cannot show (see §7). |
 | `listIssues` | `{ state?: "open" \| "closed" \| "all", query?: string, limit?: number, force?: boolean }` | `{ items: IssueSummary[], repo: RepoInfo, issuesDisabled: boolean }` | Defaults: `state: "open"`, `limit: 50`. Returns `issuesDisabled: true` + `items: []` if repo has Issues turned off. |
 | `getIssue` | `{ number: number, force?: boolean }` | `{ detail: IssueDetail }` | Full issue body and comments. |
 
@@ -345,7 +345,7 @@ For `gh api graphql`, pass strings (owner, name, search text) with `-f` and only
 | Detect repo | `gh repo view --json nameWithOwner,url,defaultBranchRef,isPrivate,hasIssuesEnabled` | Respects `gh repo set-default` & fork `upstream`. |
 | List PRs | `gh api graphql --hostname <host> -f owner=<owner> -f name=<name> -F limit=<limit> -f query=...` | Single GraphQL query returning PR metadata, `comments { totalCount }`, `reviews`, and `commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }` (~30 KB for 50 PRs vs ~381 KB with `gh pr list --json`). Search (`searchQuery` via GraphQL `search`) is added in Slice 5. |
 | PR Detail | `gh pr view <num> -R <repoFlag> --json number,title,body,state,isDraft,mergeable,url,author,headRefName,baseRefName,labels,assignees,reviewRequests,reviewDecision,statusCheckRollup,files,comments,reviews,additions,deletions,changedFiles,createdAt,updatedAt` + `gh api --hostname <host> repos/<owner>/<repo>/pulls/<num>/comments --paginate` (best-effort for inline code review comments) | Computes detailed `checks: { total, passed, failed, pending, state }` and merges conversation comments, review summaries, and inline code comments chronologically. |
-| PR Diff | `gh pr diff <num> -R <repoFlag>` | **No `--patch` flag** (`--patch` outputs per-commit patches instead of the net PR diff). Truncates cleanly on a `diff --git ` file boundary if the net diff exceeds `1_500_000` bytes, recording `truncated: true` and `omittedFiles`. |
+| PR Diff | `gh pr diff <num> -R <repoFlag>` | **No `--patch` flag** (`--patch` outputs per-commit patches instead of the net PR diff). Whole files are dropped to fit Desktop's limits (see §7), recorded in `omittedFiles`. |
 | List Issues | `gh api graphql --hostname <host> -f owner=<owner> -f name=<name> -F limit=<limit> -f query=...` | Reuses the lightweight GraphQL approach from PRs (avoids downloading all issue comment bodies just for counts — ~245 KB / 7.9s with `gh issue list`). If `repo.issuesEnabled === false` or `gh` reports issues disabled, returns `{ items: [], issuesDisabled: true }` instead of failing. |
 | Issue Detail | `gh issue view <num> -R <repoFlag> --json number,title,body,state,url,author,labels,assignees,comments,createdAt,updatedAt` | Normalized to `IssueDetail`. |
 
@@ -440,7 +440,7 @@ Match real captured `gh` stderr strings (saved under `test/fixtures/`):
 ## 7. Security, Performance & Edge Cases
 
 - **No shell injection**: Always call `execFile("gh", [...])` and `execFile("git", [...])` with argument arrays.
-- **File-boundary diff truncation**: When a PR diff exceeds `1_500_000` bytes, slice at the last `\ndiff --git ` boundary before the cap (never mid-hunk) so `Diff.FromPatch()` always receives valid unified diff syntax.
+- **Diff limits**: Desktop's `Diff.FromPatch()` throws above 64 files, 10,000 lines in one file, or 2 MiB. The server drops whole files that would exceed these limits (with a 1.5 MB total) and returns `omittedFiles`, so the patch always stays valid. GitHub itself refuses diffs above 300 files, which the panel shows as an error.
 - **Bounded composer notes**: Cap attached note payloads at ~12 KiB (body + up to 10 recent comments + changed file list).
 - **Subfolders & worktrees**: `gh repo view` and `git rev-parse --show-toplevel` work seamlessly in nested directories and Git worktrees.
 - **Offline server**: Checks `Server.IsLive()` before calling `Server.RpcAsync`.

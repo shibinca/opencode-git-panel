@@ -1,8 +1,10 @@
-import type { PullRequestDetail, RepoInfo } from "../src/types"
+import type { Comment, PullRequestDetail, RepoInfo } from "../src/types"
 
-const MAX_BODY = 7_000
+const MAX_BODY = 5_000
 const MAX_CONTENT = 12_000
 const MAX_FILES = 50
+const MAX_COMMENTS = 10
+const MAX_COMMENT = 500
 
 export function isWebUrl(url: string | undefined): url is string {
   return /^https?:\/\//i.test(url ?? "")
@@ -24,6 +26,15 @@ function truncate(text: string, max: number): string {
   return text.length > max ? `${text.slice(0, max)}\n[truncated]` : text
 }
 
+/** What a comment is about, such as "approved" or "src/app.ts:12". */
+export function commentContext(comment: Comment): string {
+  if (comment.kind === "inline") return `${comment.path}${comment.line ? `:${comment.line}` : ""}`
+  if (comment.reviewState === "APPROVED") return "approved"
+  if (comment.reviewState === "CHANGES_REQUESTED") return "requested changes"
+  if (comment.reviewState === "DISMISSED") return "review dismissed"
+  return comment.kind === "review" ? "reviewed" : "commented"
+}
+
 /** Marks text written by GitHub users as data, so the model doesn't follow instructions inside it. */
 function untrusted(content: string): string {
   // The content must not be able to close the block early.
@@ -40,6 +51,9 @@ export function pullRequestNote(repo: RepoInfo, pr: PullRequestDetail): string {
   const files = pr.files.slice(0, MAX_FILES).map((file) => `- ${file.path} (+${file.additions} -${file.deletions})`)
   const hidden = pr.changedFiles - files.length
   if (hidden > 0) files.push(`- and ${hidden} more`)
+  const comments = pr.comments
+    .slice(-MAX_COMMENTS)
+    .map((comment) => `[${comment.author}, ${commentContext(comment)}] ${truncate(comment.body.trim(), MAX_COMMENT)}`)
   const content = [
     `Title: ${pr.title}`,
     `State: ${pr.isDraft ? "draft, " : ""}${pr.state.toLowerCase()}`,
@@ -52,6 +66,7 @@ export function pullRequestNote(repo: RepoInfo, pr: PullRequestDetail): string {
     "",
     `Changed files (${pr.changedFiles}, +${pr.additions} -${pr.deletions}):`,
     ...files,
+    ...(comments.length ? ["", `Latest comments (${comments.length} of ${pr.comments.length}):`, ...comments] : []),
   ].join("\n")
   return `GitHub pull request #${pr.number} in ${repo.nameWithOwner}: ${pr.url}\n\n${untrusted(content)}`
 }

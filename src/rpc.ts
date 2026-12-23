@@ -47,6 +47,21 @@ export const GitPanelRpc = Rpc.define({
       },
       errors,
     },
+    /** Returns `PullRequestDiff`. */
+    getPullRequestDiff: {
+      input: {
+        type: "object",
+        properties: { number: { type: "integer", minimum: 1 } },
+        required: ["number"],
+        additionalProperties: false,
+      },
+      output: {
+        type: "object",
+        properties: { patch: { type: "string" }, omittedFiles: { type: "integer" } },
+        required: ["patch", "omittedFiles"],
+      },
+      errors,
+    },
   },
   events: {},
 })

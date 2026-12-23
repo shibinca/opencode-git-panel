@@ -18,10 +18,12 @@ export function classifyError(stderr: string): GitPanelError {
     return new GitPanelError("not_authenticated", "Run `gh auth login` in your terminal, then click Refresh.")
   if (/Could not resolve to a PullRequest/i.test(stderr))
     return new GitPanelError("not_found", "This pull request does not exist.")
+  if (/diff exceeded the maximum/i.test(stderr))
+    return new GitPanelError("command_failed", "GitHub cannot return a diff this large. Open the pull request in the browser instead.")
   return new GitPanelError("command_failed", stderr.trim().slice(0, 500) || "The command failed.")
 }
 
-/** Runs a command without a shell and returns its trimmed stdout. */
+/** Runs a command without a shell and returns its stdout. */
 export function run(command: "git" | "gh", args: string[], cwd: string): Promise<string> {
   return new Promise((resolve, reject) => {
     execFile(
@@ -36,7 +38,7 @@ export function run(command: "git" | "gh", args: string[], cwd: string): Promise
         env: { ...process.env, LC_ALL: "C", GH_PROMPT_DISABLED: "1" },
       },
       (error, stdout, stderr) => {
-        if (!error) return resolve(stdout.trim())
+        if (!error) return resolve(stdout)
         if (error.code === "ENOENT")
           return reject(new GitPanelError("cli_not_found", `Could not run \`${command}\`. Check that it is installed and on PATH.`))
         if (error.killed) return reject(new GitPanelError("command_failed", `\`${command}\` timed out or returned too much output.`))

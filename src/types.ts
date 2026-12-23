@@ -51,6 +51,20 @@ export interface ChangedFile {
   deletions: number
 }
 
+export interface Comment {
+  /** A conversation comment, a submitted review, or a comment on a line of code. */
+  kind: "comment" | "review" | "inline"
+  author: string
+  body: string
+  createdAt: string
+  /** Reviews only: `APPROVED`, `CHANGES_REQUESTED`, `COMMENTED`, or `DISMISSED`. */
+  reviewState?: string
+  /** Inline comments only. */
+  path?: string
+  /** Missing when the comment is on a whole file or on code that changed since. */
+  line?: number
+}
+
 export interface PullRequestDetail extends PullRequestBase {
   body: string
   /** `MERGEABLE`, `CONFLICTING`, or `UNKNOWN`. */
@@ -58,6 +72,14 @@ export interface PullRequestDetail extends PullRequestBase {
   checks: CheckSummary
   /** `gh` may return fewer files than `changedFiles`. */
   files: ChangedFile[]
+  /** Oldest first. */
+  comments: Comment[]
+}
+
+export interface PullRequestDiff {
+  patch: string
+  /** Files left out because Desktop cannot show them. */
+  omittedFiles: number
 }
 
 export interface PullRequestList {
