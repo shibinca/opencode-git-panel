@@ -433,7 +433,7 @@ Match real captured `gh` stderr strings (saved under `test/fixtures/`):
   2. **Diff (`N files`)**:
      - Lazy-loaded on first visit (`getPullRequestDiff`).
      - Truncation banner if `diff.truncated` (showing omitted file count + *Open diff on GitHub* link).
-     - Rendered using OpenCode Desktop's native **`ui.diffView({ diff, mode: "unified", list: true })`** (collapsible per-file unified diff with native syntax highlighting and intraline diffing).
+     - Rendered using OpenCode Desktop's native **`ui.diffView({ diff, mode: "unified" })`** (unified diff with native syntax highlighting and intraline diffing). Clicking a file's header collapses it, which a line above the diff explains. Desktop ignores `list: true` for `Diff.FromPatch` diffs, so there is no collapsible file list.
 
 #### D. Issue Detail View
 - **Top Action Bar**: `← Back`, **Investigate in OpenCode**, **Open in Browser**

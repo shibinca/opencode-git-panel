@@ -560,6 +560,7 @@ export function conversation(
 export function diffTab(diff: DiffDocument, omittedFiles: number): (UiNode | null)[] {
   return [
     omittedFiles > 0 ? message(`${omittedFiles} files are too large or too many to show here. Open the pull request in the browser to see them.`) : null,
-    ui.diffView({ key: "diff", diff, mode: "unified", list: true, w: "full", grow: 1, minH: 0 }),
+    ui.text("Click a file name to collapse or expand it.", { w: "full", px: 16, py: 4, size: 12, color: "text-weaker" }),
+    ui.diffView({ key: "diff", diff, mode: "unified", w: "full", grow: 1, minH: 0 }),
   ]
 }
