@@ -13,8 +13,7 @@ import type {
 import { commentContext, relativeTime } from "./format"
 
 export type Section = "pull-requests" | "issues"
-export type IssueTab = "overview" | "comments"
-export type DetailTab = IssueTab | "diff"
+export type DetailTab = "conversation" | "diff"
 
 const MAX_ROW_LABELS = 3
 
@@ -214,19 +213,17 @@ export function issueList(
   })
 }
 
-type HeaderProps<T> = {
-  tab: T
-  onTab: (tab: T) => void
+type HeaderProps = {
   onAttach: () => void
   onOpen: (url: string) => void
 }
 
-/** The part of a pull request or issue that stays above its tabs. */
-function detailHeader<T extends DetailTab>(
+/** The part of a pull request or issue that stays in place while the rest scrolls. */
+function detailHeader(
   view: View,
   item: { number: number; title: string; url: string; labels: string[] },
-  content: { badges: (UiNode | null)[]; info: string; sendLabel: string; tabs: UiTabItem[] },
-  props: HeaderProps<T>,
+  content: { badges: (UiNode | null)[]; info: string; sendLabel: string; tabs?: UiNode },
+  props: HeaderProps,
 ): UiNode {
   return ui.col({ w: "full", px: 16, pb: 8, gap: 10 }, [
     ui.text(`#${item.number} ${item.title}`, { w: "full", size: 16, weight: "semibold", color: "text-strong", wrap: true, selectable: true }),
@@ -245,16 +242,15 @@ function detailHeader<T extends DetailTab>(
         onPress: view.Handler(() => props.onOpen(item.url)),
       }),
     ]),
-    ui.tabs({
-      value: props.tab,
-      variant: "underline",
-      items: content.tabs,
-      onChange: view.Handler((event) => props.onTab(event.value as T)),
-    }),
+    content.tabs ?? null,
   ])
 }
 
-export function pullRequestHeader(view: View, pr: PullRequestDetail, props: HeaderProps<DetailTab>): UiNode {
+export function pullRequestHeader(
+  view: View,
+  pr: PullRequestDetail,
+  props: HeaderProps & { tab: DetailTab; onTab: (tab: DetailTab) => void },
+): UiNode {
   return detailHeader(
     view,
     pr,
@@ -266,17 +262,21 @@ export function pullRequestHeader(view: View, pr: PullRequestDetail, props: Head
       ],
       info: `@${pr.author} · ${pr.headRefName} → ${pr.baseRefName} · updated ${relativeTime(pr.updatedAt, Date.now())}`,
       sendLabel: "Review in OpenCode",
-      tabs: [
-        { id: "overview", label: "Overview" },
-        { id: "comments", label: "Comments", badge: String(pr.comments.length) },
-        { id: "diff", label: "Diff", badge: String(pr.changedFiles) },
-      ],
+      tabs: ui.tabs({
+        value: props.tab,
+        variant: "underline",
+        items: [
+          { id: "conversation", label: "Conversation" },
+          { id: "diff", label: "Diff", badge: String(pr.changedFiles) },
+        ],
+        onChange: view.Handler((event) => props.onTab(event.value as DetailTab)),
+      }),
     },
     props,
   )
 }
 
-export function issueHeader(view: View, issue: IssueDetail, props: HeaderProps<IssueTab>): UiNode {
+export function issueHeader(view: View, issue: IssueDetail, props: HeaderProps): UiNode {
   const assignees = issue.assignees.map((login) => `@${login}`).join(", ") || "nobody"
   return detailHeader(
     view,
@@ -285,10 +285,6 @@ export function issueHeader(view: View, issue: IssueDetail, props: HeaderProps<I
       badges: [stateBadge(issue)],
       info: `@${issue.author} · assigned to ${assignees} · updated ${relativeTime(issue.updatedAt, Date.now())}`,
       sendLabel: "Investigate in OpenCode",
-      tabs: [
-        { id: "overview", label: "Overview" },
-        { id: "comments", label: "Comments", badge: String(issue.comments.length) },
-      ],
     },
     props,
   )
@@ -302,35 +298,20 @@ function description(view: View, body: string, onOpen: (url: string) => void): U
   return body.trim() ? markdown(view, body, onOpen) : ui.text("No description.", { color: "text-weak" })
 }
 
-export function issueOverviewTab(view: View, issue: IssueDetail, onOpen: (url: string) => void): UiNode {
-  return ui.col({ key: "overview", w: "full", grow: 1, minH: 0, px: 16, py: 8, scrollY: true }, [
-    description(view, issue.body, onOpen),
-  ])
-}
-
-export function overviewTab(view: View, pr: PullRequestDetail, onOpen: (url: string) => void): UiNode {
+/** The lines above a pull request's description. */
+export function pullRequestSummary(pr: PullRequestDetail): string[] {
   const { checks } = pr
-  const hiddenFiles = pr.changedFiles - pr.files.length
-  return ui.col({ key: "overview", w: "full", grow: 1, minH: 0, px: 16, py: 8, gap: 12, scrollY: true }, [
-    ui.text(
-      checks.state === "none"
-        ? "No checks"
-        : `Checks: ${checks.passed} passed, ${checks.failed} failed, ${checks.pending} running`,
-      { size: 12, color: "text-weak" },
-    ),
-    description(view, pr.body, onOpen),
-    ui.divider(),
-    ui.text(`${pr.changedFiles} changed files · +${pr.additions} -${pr.deletions}`, { weight: "semibold" }),
-    ...pr.files.map((file) =>
-      ui.row({ w: "full", gap: 8 }, [
-        ui.text(file.path, { grow: 1, shrink: true, size: 12, mono: true, truncate: true }),
-        ui.text(`+${file.additions} -${file.deletions}`, { size: 12, color: "text-weak" }),
-      ]),
-    ),
-    hiddenFiles > 0 ? ui.text(`and ${hiddenFiles} more`, { size: 12, color: "text-weak" }) : null,
-  ])
+  return [
+    checks.state === "none"
+      ? "No checks"
+      : `Checks: ${checks.passed} passed, ${checks.failed} failed, ${checks.pending} running`,
+    `${pr.changedFiles} changed files · +${pr.additions} -${pr.deletions}`,
+  ]
 }
 
+function commentCount(count: number): string {
+  return count === 1 ? "1 comment" : `${count} comments`
+}
 function commentRow(view: View, comment: Comment, onOpen: (url: string) => void): UiNode {
   return ui.col({ w: "full", px: 16, py: 10, gap: 6 }, [
     ui.row({ w: "full", gap: 8 }, [
@@ -349,21 +330,73 @@ function commentRow(view: View, comment: Comment, onOpen: (url: string) => void)
   ])
 }
 
-export function commentsTab(view: View, comments: Comment[], version: number, onOpen: (url: string) => void): UiNode {
-  if (!comments.length) return message("No comments.")
+/**
+ * The description, the comments and the comment box on one page, as on GitHub.
+ * It is a single list, so only the rows in view are drawn.
+ */
+export function conversation(
+  view: View,
+  item: { number: number; body: string; comments: Comment[] },
+  props: {
+    summary: string[]
+    version: number
+    editor: Editor
+    posting: boolean
+    /** Set for a moment to scroll down to the comments. */
+    showComments: boolean
+    onShowComments: () => void
+    onSubmit: () => void
+    onOpen: (url: string) => void
+  },
+): UiNode {
+  const { comments } = item
+  const boxIndex = comments.length + 1
+
+  const top = () =>
+    ui.col({ w: "full", px: 16, py: 8, gap: 8 }, [
+      ...props.summary.map((line) => ui.text(line, { w: "full", size: 12, color: "text-weak" })),
+      ui.row({ w: "full" }, [
+        ui.button({
+          text: commentCount(comments.length),
+          icon: "arrow-down",
+          size: "small",
+          variant: "outline",
+          help: "Go to comments",
+          onPress: view.Handler(props.onShowComments),
+        }),
+      ]),
+      description(view, item.body, props.onOpen),
+    ])
+
+  const row = (index: number) =>
+    index === boxIndex
+      ? commentBox(view, props.editor, props.posting, props.onSubmit)
+      : commentRow(view, comments[index - 1], props.onOpen)
+
   return ui.virtualList({
-    key: "comments",
+    key: `conversation-${item.number}`,
     w: "full",
     grow: 1,
     minH: 0,
-    count: comments.length,
+    count: comments.length + 2,
     estimatedRowHeight: 120,
-    version,
-    renderRow: (index) => commentRow(view, comments[index], onOpen),
+    version: props.version,
+    // Typing only redraws the comment box.
+    rowVersions: Array.from({ length: comments.length + 2 }, (_, index) => (index === boxIndex ? props.editor.Version() : 0)),
+    scrollToIndex: props.showComments ? 1 : undefined,
+    renderRow: (index) => {
+      if (index === 0) return top()
+      if (index > 1) return row(index)
+      // The heading shares a row with what follows it, so jumping here shows both.
+      return ui.col({ w: "full" }, [
+        ui.divider(),
+        ui.text(commentCount(comments.length), { px: 16, pt: 12, weight: "semibold", color: "text-strong" }),
+        row(index),
+      ])
+    },
   })
 }
-
-export function commentBox(view: View, editor: Editor, posting: boolean, onSubmit: () => void): UiNode {
+function commentBox(view: View, editor: Editor, posting: boolean, onSubmit: () => void): UiNode {
   return ui.col({ w: "full", px: 16, py: 12, gap: 8 }, [
     ui.field({
       key: "comment",

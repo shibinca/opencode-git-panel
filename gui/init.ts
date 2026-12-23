@@ -11,22 +11,20 @@ import type {
   RepoInfo,
 } from "../src/types"
 import { issueNote, isWebUrl, pullRequestNote } from "./format"
-import type { DetailTab, IssueTab, Section } from "./views"
+import type { DetailTab, Section } from "./views"
 import {
   ISSUE_FILTERS,
   PULL_REQUEST_FILTERS,
-  commentBox,
-  commentsTab,
+  conversation,
   diffTab,
   filterBar,
   header,
   issueHeader,
   issueList,
-  issueOverviewTab,
   message,
-  overviewTab,
   pullRequestHeader,
   pullRequestList,
+  pullRequestSummary,
   sectionTabs,
 } from "./views"
 
@@ -38,9 +36,11 @@ type Selected = {
   detail: Load<PullRequestDetail>
   /** Loaded when the Diff tab is first opened. */
   diff?: Load<{ document: DiffDocument; omittedFiles: number }>
+  /** Set for a moment to scroll down to the comments. */
+  showComments?: boolean
 }
 
-type SelectedIssue = { number: number; tab: IssueTab; detail: Load<IssueDetail> }
+type SelectedIssue = { number: number; detail: Load<IssueDetail>; showComments?: boolean }
 
 type DirectoryState = {
   /** Kept while the list reloads, so the header stays in place. */
@@ -142,17 +142,19 @@ export default plugin.defineWindow((ctx) => {
     })
   }
 
-  function loadDetail(directory: string, state: DirectoryState, number: number, tab: DetailTab = "overview") {
+  async function fetchDetail(directory: string, state: DirectoryState, selected: Selected) {
+    const result = await call<{ detail: PullRequestDetail }>(directory, "getPullRequest", { number: selected.number })
+    if (state.selected !== selected) return
+    selected.detail = result.tag === "ready" ? { tag: "ready", value: result.value.detail } : result
+    changed.Fire()
+  }
+
+  function loadDetail(directory: string, state: DirectoryState, number: number, tab: DetailTab = "conversation") {
     closeDetail(state)
     const selected: Selected = { number, tab, detail: { tag: "loading" } }
     state.selected = selected
     if (tab === "diff") loadDiff(directory, state, selected)
-    task.spawn(async () => {
-      const result = await call<{ detail: PullRequestDetail }>(directory, "getPullRequest", { number })
-      if (state.selected !== selected) return
-      selected.detail = result.tag === "ready" ? { tag: "ready", value: result.value.detail } : result
-      changed.Fire()
-    })
+    task.spawn(() => fetchDetail(directory, state, selected))
   }
 
   function loadIssues(directory: string, state: DirectoryState, force = false) {
@@ -167,15 +169,17 @@ export default plugin.defineWindow((ctx) => {
     })
   }
 
-  function loadIssue(directory: string, state: DirectoryState, number: number, tab: IssueTab = "overview") {
-    const selected: SelectedIssue = { number, tab, detail: { tag: "loading" } }
+  async function fetchIssue(directory: string, state: DirectoryState, selected: SelectedIssue) {
+    const result = await call<{ detail: IssueDetail }>(directory, "getIssue", { number: selected.number })
+    if (state.selectedIssue !== selected) return
+    selected.detail = result.tag === "ready" ? { tag: "ready", value: result.value.detail } : result
+    changed.Fire()
+  }
+
+  function loadIssue(directory: string, state: DirectoryState, number: number) {
+    const selected: SelectedIssue = { number, detail: { tag: "loading" } }
     state.selectedIssue = selected
-    task.spawn(async () => {
-      const result = await call<{ detail: IssueDetail }>(directory, "getIssue", { number })
-      if (state.selectedIssue !== selected) return
-      selected.detail = result.tag === "ready" ? { tag: "ready", value: result.value.detail } : result
-      changed.Fire()
-    })
+    task.spawn(() => fetchIssue(directory, state, selected))
   }
 
   function open(directory: string): DirectoryState {
@@ -197,7 +201,7 @@ export default plugin.defineWindow((ctx) => {
       if (state.list.tag === "error") loadList(directory, state)
       if (state.issues?.tag === "error") loadIssues(directory, state)
       const { selected, selectedIssue } = state
-      if (selectedIssue?.detail.tag === "error") loadIssue(directory, state, selectedIssue.number, selectedIssue.tab)
+      if (selectedIssue?.detail.tag === "error") loadIssue(directory, state, selectedIssue.number)
       if (selected?.detail.tag === "error" || selected?.diff?.tag === "error")
         loadDetail(directory, state, selected.number, selected.tab)
     })
@@ -238,43 +242,70 @@ export default plugin.defineWindow((ctx) => {
     )
   }
 
-  function postComment(directory: string, state: DirectoryState, number: number, key: string) {
+  /** Pull requests and issues never share a number. */
+  function draftKey(directory: string, number: number): string {
+    return `${directory}#${number}`
+  }
+
+  /** Puts an item's draft in the comment box and keeps the previous one. */
+  function showDraft(key: string) {
+    if (activeDraft === key) return
+    drafts.set(activeDraft, commentEditor.Text())
+    activeDraft = key
+    commentEditor.SetText(drafts.get(key) ?? "")
+  }
+
+  function postComment(directory: string, state: DirectoryState, number: number) {
+    const key = draftKey(directory, number)
     const body = commentEditor.Text().trim()
     if (!body || posting.has(key)) return
     posting.add(key)
     changed.Fire()
     task.spawn(async () => {
       const result = await call<object>(directory, "addComment", { number, body })
-      posting.delete(key)
       if (result.tag === "ready") {
         drafts.delete(key)
         if (activeDraft === key) commentEditor.SetText("")
-        if ((state.selectedIssue ?? state.selected)?.number === number) refresh(directory, state)
+        // Reload in place, so the page doesn't jump back to the top.
+        const { selectedIssue, selected } = state
+        if (selectedIssue?.number === number) await fetchIssue(directory, state, selectedIssue)
+        else if (selected?.number === number) await fetchDetail(directory, state, selected)
       } else if (result.tag === "error") {
         // After a timeout the comment may exist, so never retry automatically.
         Toast.Error("Could not post the comment", `${result.message} Refresh before trying again, in case it was posted.`)
       }
+      posting.delete(key)
       changed.Fire()
     })
   }
 
-  /** The comment box of the open item, or nothing outside its Comments tab. */
-  function commentBoxView(view: View, directory: string, state: DirectoryState, version: number): UiNode | null {
-    const selected = state.selectedIssue ?? state.selected
-    if (selected?.tab !== "comments" || selected.detail.tag !== "ready") return null
-    const { number } = selected
-    // Pull requests and issues never share a number.
-    const key = `${directory}#${number}`
-    if (activeDraft !== key) {
-      drafts.set(activeDraft, commentEditor.Text())
-      activeDraft = key
-      commentEditor.SetText(drafts.get(key) ?? "")
-    }
-    return view.Memo("comment-box", `${key}:${version}:${commentEditor.Version()}`, () =>
-      commentBox(view, commentEditor, posting.has(key), () => postComment(directory, state, number, key)),
-    )
+  function conversationView(
+    view: View,
+    directory: string,
+    state: DirectoryState,
+    selected: Selected | SelectedIssue,
+    item: PullRequestDetail | IssueDetail,
+    summary: string[],
+    version: number,
+  ): UiNode {
+    return conversation(view, item, {
+      summary,
+      version,
+      editor: commentEditor,
+      posting: posting.has(draftKey(directory, item.number)),
+      showComments: selected.showComments ?? false,
+      onShowComments: async () => {
+        selected.showComments = true
+        changed.Fire()
+        // The list scrolls when this changes, so reset it for the next click.
+        await task.wait(0.2)
+        selected.showComments = false
+        changed.Fire()
+      },
+      onSubmit: () => postComment(directory, state, item.number),
+      onOpen: openUrl,
+    })
   }
-
   function backButton(view: View, onBack: () => void): UiNode {
     return ui.row({ w: "full", px: 16, pb: 8 }, [
       ui.button({
@@ -326,7 +357,13 @@ export default plugin.defineWindow((ctx) => {
     ]
   }
 
-  function issueView(view: View, state: DirectoryState, selected: SelectedIssue, version: number): (UiNode | null)[] {
+  function issueView(
+    view: View,
+    directory: string,
+    state: DirectoryState,
+    selected: SelectedIssue,
+    version: number,
+  ): (UiNode | null)[] {
     const { repo } = state
     const { detail } = selected
     return [
@@ -338,17 +375,10 @@ export default plugin.defineWindow((ctx) => {
       ...(detail.tag === "ready" && repo
         ? [
             issueHeader(view, detail.value, {
-              tab: selected.tab,
-              onTab: (tab) => {
-                selected.tab = tab
-                changed.Fire()
-              },
               onAttach: () => attachIssue(repo, detail.value),
               onOpen: openUrl,
             }),
-            selected.tab === "overview"
-              ? issueOverviewTab(view, detail.value, openUrl)
-              : commentsTab(view, detail.value.comments, version, openUrl),
+            conversationView(view, directory, state, selected, detail.value, [], version),
           ]
         : []),
     ]
@@ -380,9 +410,16 @@ export default plugin.defineWindow((ctx) => {
     ]
   }
 
-  function tabView(view: View, selected: Selected, pr: PullRequestDetail, version: number): (UiNode | null)[] {
-    if (selected.tab === "overview") return [overviewTab(view, pr, openUrl)]
-    if (selected.tab === "comments") return [commentsTab(view, pr.comments, version, openUrl)]
+  function tabView(
+    view: View,
+    directory: string,
+    state: DirectoryState,
+    selected: Selected,
+    pr: PullRequestDetail,
+    version: number,
+  ): (UiNode | null)[] {
+    if (selected.tab === "conversation")
+      return [conversationView(view, directory, state, selected, pr, pullRequestSummary(pr), version)]
     const { diff } = selected
     if (diff?.tag === "ready") return diffTab(diff.value.document, diff.value.omittedFiles)
     return [message(diff?.tag === "error" ? diff.message : "Loading diff…")]
@@ -413,14 +450,14 @@ export default plugin.defineWindow((ctx) => {
               onAttach: () => attachPullRequest(repo, detail.value),
               onOpen: openUrl,
             }),
-            ...tabView(view, selected, detail.value, version),
+            ...tabView(view, directory, state, selected, detail.value, version),
           ]
         : []),
     ]
   }
 
   function content(view: View, directory: string, state: DirectoryState, version: number): (UiNode | null)[] {
-    if (state.selectedIssue) return issueView(view, state, state.selectedIssue, version)
+    if (state.selectedIssue) return issueView(view, directory, state, state.selectedIssue, version)
     if (state.selected) return detailView(view, directory, state, state.selected, version)
     if (state.section === "issues") return issuesView(view, directory, state, version)
     return listView(view, directory, state, version)
@@ -434,7 +471,7 @@ export default plugin.defineWindow((ctx) => {
 
   function refresh(directory: string, state: DirectoryState) {
     const { selectedIssue, selected } = state
-    if (selectedIssue) loadIssue(directory, state, selectedIssue.number, selectedIssue.tab)
+    if (selectedIssue) loadIssue(directory, state, selectedIssue.number)
     else if (selected) loadDetail(directory, state, selected.number, selected.tab)
     else if (state.section === "issues") loadIssues(directory, state, true)
     else loadList(directory, state, true)
@@ -457,21 +494,19 @@ export default plugin.defineWindow((ctx) => {
       const { directory } = props
       const version = changed.Version()
       const state = states.get(directory) ?? open(directory)
-      return ui.col({ w: "full", h: "full", fill: "bg-base" }, [
-        view.Memo("panel", `${directory}:${version}`, () =>
-          ui.col({ w: "full", grow: 1, minH: 0 }, [
-            header(view, {
-              repo: state.repo,
-              loading: isLoading(state),
-              onRefresh: () => refresh(directory, state),
-              onOpen: openUrl,
-            }),
-            ...content(view, directory, state, version),
-          ]),
-        ),
-        // Outside the panel's memo, so typing only redraws the box.
-        commentBoxView(view, directory, state, version),
-      ])
+      const selected = state.selectedIssue ?? state.selected
+      if (selected) showDraft(draftKey(directory, selected.number))
+      return view.Memo("panel", `${directory}:${version}:${selected ? commentEditor.Version() : ""}`, () =>
+        ui.col({ w: "full", h: "full", fill: "bg-base" }, [
+          header(view, {
+            repo: state.repo,
+            loading: isLoading(state),
+            onRefresh: () => refresh(directory, state),
+            onOpen: openUrl,
+          }),
+          ...content(view, directory, state, version),
+        ]),
+      )
     },
   })
 })
