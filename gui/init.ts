@@ -2,9 +2,9 @@ import plugin from "@opencode/plugin"
 import ui from "@opencode/ui"
 import type { PullRequestDetail, PullRequestDiff, PullRequestFilter, PullRequestList, RepoInfo } from "../src/types"
 import { isWebUrl, pullRequestNote, reviewPrompt } from "./format"
+import type { DetailTab } from "./views"
 import {
   commentsTab,
-  type DetailTab,
   diffTab,
   filterBar,
   header,
