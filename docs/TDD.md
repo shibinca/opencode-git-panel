@@ -394,7 +394,8 @@ Match real captured `gh` stderr strings (saved under `test/fixtures/`):
 
 ### 6.1 Contributions (`gui/init.ts`)
 1. **Side Panel (`ctx.AddPanel`)**:
-   - `id: "main"`, `title: "Git"`, `description: "PRs and Issues"`, `icon: "branch"` *(verified host icon name; not `git-branch`)*, `width: 420`, `launcher: true`.
+   - `id: "main"`, `title: "Git"`, `icon: "branch"` *(verified host icon name; not `git-branch`)*, `width: 420`, `launcher: false`.
+   - A `session.panel` menu item (`ctx.AddMenuItem`) opens it instead, with `description: "PRs and Issues"` and `keybind: "git-panel.toggle"`, because a panel's own launcher can't show a shortcut.
    - `tabTitle(sessionId)`: shows `"Git"` (or `"Git (N)"` when open PR count is cached for that session's directory).
    - `render(view, props)`: synchronous, wrapped in `view.Memo`, reading `props.directory`, `props.sessionId`, `props.active`, `props.width`, `props.height`.
 2. **Commands (`ctx.AddCommand`)**:
