@@ -10,8 +10,8 @@ Guidance for AI agents working in this repo. The design is in `docs/TDD.md`.
   dependencies only when something needs them now.
 - Don't build for rare edge cases yet, but they must not crash the panel or
   show wrong data. A clear error message is enough.
-- Stay within the current slice of the TDD. Suggest extra work instead of
-  adding it.
+- v1 is complete. New features need an agreed issue first (see
+  `CONTRIBUTING.md`). Suggest extra work instead of adding it.
 
 ## Ask before going big
 
@@ -26,10 +26,8 @@ Small, clear changes don't need approval.
 
 ## Commits and pull requests
 
-- Always use the GitHub user `shibinca` for this repo. Before committing or
-  using `gh`, check that `git config user.email` is the `shibinca` address
-  (set in the repo's local Git config) and that `gh api user --jq .login`
-  prints `shibinca`. If either is wrong, stop and tell the user.
+- Work on a branch and open a pull request. `main` does not take direct pushes.
+- Run `bun run typecheck` and `bun test` before opening one.
 - Do not mention Claude or any other AI agent in commit messages, PR titles or
   PR descriptions. That includes "Generated with" lines and `Co-Authored-By`
   trailers.
