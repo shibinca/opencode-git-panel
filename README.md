@@ -84,6 +84,10 @@ bun test                # Run unit tests
 - GitLab (`glab`) support
 - More write actions (review, inline replies, close and reopen, draft and ready for review, create issue, check out a PR branch) and optional agent tools
 
+## Contributing
+
+Bug fixes are welcome. For features, please open an issue first. See [CONTRIBUTING.md](CONTRIBUTING.md).
+
 ## License
 
 [MIT](LICENSE)
