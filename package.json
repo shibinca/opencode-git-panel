@@ -1,6 +1,12 @@
 {
   "name": "opencode-git-panel",
   "version": "0.1.0",
+  "description": "OpenCode Desktop side panel for GitHub pull requests, issues, comments, diffs and merging.",
+  "author": "shibinca (https://github.com/shibinca)",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/shibinca/opencode-git-panel.git"
+  },
   "type": "module",
   "license": "MIT",
   "exports": {
