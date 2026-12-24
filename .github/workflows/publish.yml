@@ -37,4 +37,7 @@ jobs:
         env:
           # One test runs gh, which needs a login here.
           GH_TOKEN: ${{ github.token }}
-      - run: npm publish
+      # Staging needs npm 11.15 or later.
+      - run: npm install -g npm@^11.15.0
+      # The version goes live only after a maintainer approves it on npmjs.com.
+      - run: npm stage publish
