@@ -1,128 +1,302 @@
 # Technical Design Document: `opencode-git-panel`
 
-- **Platform**: OpenCode V2 Desktop, GUI contract `1.22`
-- **Provider**: GitHub through the local `gh` CLI (`2.87+`)
+- **Target Platform**: OpenCode V2 (`@opencode/plugin` pinned to `2.6.6`, OpenCode Desktop GUI Contract `1.22`)
+- **Provider**: GitHub via local `gh` CLI (`2.87+`)
+- **Possible later providers**: such as GitLab (`glab`), behind the same forge-neutral RPC contract
 
-This records the goals, the decisions and the things that are easy to get wrong. For details, read the code.
+---
 
-## 1. Goals
+## 1. Overview & Goals
 
-A side panel next to a coding session for a repository's **pull requests** and **issues**:
+`opencode-git-panel` is an OpenCode V2 plugin providing a native **OpenCode Desktop side panel** to browse, inspect, and pull context from a repository's **Pull Requests** (or Merge Requests on GitLab) and **Issues** directly beside an active AI coding session.
 
-- **Find the repository** from the session's folder, and use that same repository in every view (§4.1).
-- **List, filter and search** pull requests and issues.
-- **Inspect** them: metadata, description, comments, and for pull requests the check counts and unified diff.
-- **Send to OpenCode**: attach a pull request or issue to the composer as context. Never send it automatically.
-- **Comment**: add comments, and edit or delete your own.
-- **Merge** a pull request after a confirmation.
-- **No token setup**: use the existing `gh` login and never store tokens.
-- **Stay provider-neutral** in names and the RPC contract, so other providers can be added without renaming the plugin or rewriting the GUI.
+### 1.1 Goals
+1. **Automatic repository detection**: Detect the Git repository and remote forge for the active session's workspace directory (`props.directory` → `ctx.location.directory`). On forks, respect `gh repo set-default` (defaulting to `upstream`), resolve the canonical repo once, and target that repo explicitly in every subsequent `gh` command (see §5.2) so every view stays consistent.
+2. **Pull Requests (list & inspect)**:
+   - List PRs via a single lightweight `gh api graphql` query with state filters (`open`, `closed`, `merged`, `all`) and search.
+   - List rows show overall CI rollup state (`success` / `failure` / `pending` / `none`) and comment count without fetching full comment bodies or check arrays.
+   - Inspect a PR's metadata (author, branches, draft/mergeable state, review decision, labels, detailed passed/failed/pending check counts), Markdown description, conversation comments & inline code review comments, changed files, and **native unified diff** (`Diff.FromPatch` → `ui.diffView`).
+3. **Issues (list & inspect)**:
+   - List Issues for the detected repository with state filters (`open`, `closed`, `all`) and search.
+   - Gracefully show an empty state when a repository has Issues disabled.
+   - Inspect an Issue's metadata (author, assignees, labels, state), Markdown description, and comments.
+4. **"Send to OpenCode" workflow**:
+   - Attach a PR or Issue (metadata, body, URL, changed file list, and recent comments) directly to the active OpenCode session's composer as a structured note card (`Composer.AttachNote`) marked clearly as **untrusted quoted external content**, and focus the composer without ever auto-sending.
+   - Provide one button each: *Review in OpenCode* for PRs and *Investigate in OpenCode* for Issues. It attaches the note and, if the user hasn't typed anything, adds a one-line prompt they can edit before sending. Attaching several items adds one line for each.
+5. **Forge-agnostic naming & clean boundary**:
+   - Use neutral naming (`opencode-git-panel`, RPC ID `git-panel`) and keep the RPC contract forge-neutral so GitLab (`glab`) can be added later without renaming the plugin or rewriting the GUI.
+6. **Zero-config authentication**:
+   - Delegate authentication to the user's existing local `gh` CLI login (`gh auth login` / `gh auth switch`). Never store tokens.
+7. **Comment**: Post a comment on a PR or an Issue at the end of its conversation (see §6.5).
+8. **Merge**: Merge a PR with any method the repository allows, after a confirmation (see §6.6).
 
-### Non-goals
+### 1.2 Non-Goals
+Don't add these without an agreed issue.
+- **Split diff mode**: the panel shows a **unified diff only** (`ui.diffView({ diff, mode: "unified" })`), which fits comfortably in a 420pt side panel without requiring a separate file picker or widening the panel via `isWide`.
+- Fork repo switcher (the panel uses `gh repo set-default` / `upstream`).
+- Other write operations on GitHub: replying to a line of code, submitting reviews or approvals, editing or deleting review summaries and inline comments, closing or reopening, marking a PR as draft or ready for review, creating issues, and checking out branches.
+- Merge extras: auto-merge, admin override, and editing the commit message.
+- Commenting on diff lines and sending those comments to OpenCode. Desktop's `Comments.Add` can attach a line comment to the composer, but `ui.diffView` offers no way to pick a line in a diff made with `Diff.FromPatch`. Revisit when Desktop adds that, rather than building our own diff view.
+- Cross-repository global inbox across unrelated projects.
+- GitLab (`glab`) / Bitbucket / Azure DevOps implementations.
+- TUI (`./tui`) surface.
 
-Don't add these without an agreed issue:
+---
 
-- Split diff mode. A unified diff fits the narrow panel.
-- A repository switcher for forks.
-- Other writes: replying on a line of code, reviews and approvals, editing review summaries or inline comments, closing or reopening, draft or ready for review, creating issues and checking out branches.
-- Auto-merge, admin override and editing the commit message.
-- Comments on diff lines sent to OpenCode. `ui.diffView` can't pick a line in a diff made with `Diff.FromPatch`. Revisit when Desktop can, rather than building our own diff view.
-- An inbox across repositories, other providers, and a terminal UI.
+## 2. High-Level Architecture
 
-## 2. Architecture
+The plugin uses OpenCode V2's **Server + RPC + Desktop GUI** split. All CLI subprocess execution happens on the **Server** side; the **GUI** side panel is a thin, reactive presentation layer communicating exclusively over typed OpenCode RPC.
 
 ```text
-gui/  (Desktop panel)  ──RPC "git-panel"──►  src/  (OpenCode server)  ──►  gh, git
+┌─────────────────────────────────────────────────────────────────────────┐
+│ OpenCode Desktop (Window Half: gui/init.ts)                             │
+│                                                                         │
+│  ctx.AddPanel("main") ──► props.sessionId, props.directory              │
+│  ctx.AddCommand("toggle")                                               │
+│                                                                         │
+│  UI Tree (@opencode/ui):                                                │
+│   • Repo Header + Refresh + Search/Filter                               │
+│   • Sections: Pull Requests | Issues                                    │
+│   • Master List (ui.virtualList) ─► Detail View:                        │
+│       - Conversation (description, comments, comment box)               │
+│       - Diff (Diff.FromPatch -> ui.diffView, unified)                   │
+│   • Actions: "Send to OpenCode" (Composer.AttachNote, never auto-send), │
+│              "Open in Browser" (System.OpenExternal, http/https only)   │
+│                                                                         │
+│  Capabilities required: ["server-rpc"]                                  │
+└───────────────────────────────┬─────────────────────────────────────────┘
+                                │ Server.RpcAsync("git-panel", method, input,
+                                │                 { directory: props.directory, timeout })
+                                ▼
+┌─────────────────────────────────────────────────────────────────────────┐
+│ OpenCode Server (src/index.ts + src/rpc.ts)                             │
+│                                                                         │
+│  Plugin.define({ id: "opencode-git-panel" })                            │
+│  ctx.rpc.register(GitPanelRpc, handlers)                                │
+│                                                                         │
+│  Location-scoped per workspace: ctx.location.directory                  │
+│   ├── GitHub Module (src/providers/github.ts)                           │
+│   │     ├─ resolves and caches the repo (upstream / gh default)         │
+│   │     └─ spawns `gh` with `-R` (pr/issue) or `--hostname` (api)       │
+│   └── Command Runner (src/providers/exec.ts)                            │
+│         └─ runs `gh` and `git` without a shell, classifies errors       │
+└─────────────────────────────────────────────────────────────────────────┘
 ```
 
-All commands run on the **server**. The GUI only displays results and calls typed RPC methods, because:
+### 2.1 Why Server + RPC instead of GUI-only `Process`?
+1. **Least-privilege GUI**: The GUI only needs `capabilities = ["server-rpc"]` — it does not request `process`, `network`, `secrets`, or `workspace-write`.
+2. **Remote server compatibility**: If OpenCode Desktop connects to a remote OpenCode server, `gh` runs on the server host where the Git repository lives.
+3. **Reusable contract**: The `./rpc` export can later be consumed by a TUI part (`./tui`), external clients, or OpenCode agent tools without duplicating logic.
+4. **Full Node/Bun runtime**: Server handlers can use standard `execFile` and timeouts.
 
-- it needs only the `server-rpc` capability, not `process`, `network` or `workspace-write`;
-- `gh` runs where the repository is, also with a remote server;
-- other clients can reuse the `./rpc` contract.
+---
 
-The contract is in `src/rpc.ts` and the types in `src/types.ts`. The types hold only what the panel shows or needs for an action. `src/providers/github.ts` exports plain functions. Add a provider interface only when there is a second provider.
+## 3. Project Structure & Package Exports
 
-`@opencode/plugin` is pinned to `2.6.6`, the newest version with contract `1.22` types. `2.6.7` ships `1.23`.
+```text
+opencode-git-panel/
+├── package.json            # Exports and pinned "@opencode/plugin"
+├── tsconfig.json
+├── docs/
+│   └── TDD.md
+├── src/
+│   ├── index.ts            # Server plugin (Plugin.define + RPC registration)
+│   ├── rpc.ts              # Typed RPC contract (Rpc.define, id: "git-panel")
+│   ├── types.ts            # Forge-neutral domain types
+│   └── providers/
+│       ├── exec.ts         # Runs `gh` and `git`, and classifies their errors
+│       └── github.ts       # GitHub functions backed by `gh`
+├── gui/
+│   ├── plugin.toml         # Desktop GUI manifest (id = "git-panel", contract = "1.22")
+│   ├── tsconfig.json       # Extends "@opencode/plugin/gui-experimental/tsconfig.json"
+│   ├── init.ts             # Panel, command, state and server calls
+│   ├── views.ts            # UI for the header, lists, detail pages and diff
+│   └── format.ts           # Relative times, composer notes, link and merge checks
+└── test/
+    ├── format.test.ts
+    └── github.test.ts      # Parsing, diff limits, search and error classification
+```
 
-## 3. RPC Behavior
+### 3.1 Pinned Version
+`@opencode/plugin` is pinned to `2.6.6`, the newest version that ships contract `1.22` types (`2.6.7` ships `1.23`), instead of `"latest"`, so newer types don't creep in while targeting `1.22`.
 
-A successful call has the result in `res.json.output`, not in `res.json`. A declared error is HTTP 400 with `{ type, message }` in `res.json`. A transport failure has no `json`, only `res.error`.
+---
 
-The first call for a newly opened folder can fail with `rpc.unavailable` while the server part loads, so the GUI retries for a few seconds.
+## 4. Domain Model & RPC Contract
 
-| Error | Meaning |
-| --- | --- |
-| `not_a_git_repo` | The folder is not a Git working tree |
-| `cli_not_found` | `gh` or `git` could not be run |
-| `not_authenticated` | `gh` is not logged in |
-| `repo_inaccessible` | The active `gh` account can't access the repository |
-| `not_found` | The pull request or issue does not exist |
-| `command_failed` | Anything else, such as no GitHub remote or a timeout |
+### 4.1 Forge-Neutral Domain Types (`src/types.ts`)
 
-The message says what to do, such as running `gh auth switch`. It replaces the list or page, or shows as a toast when a change fails.
+The types in `src/types.ts` are the source of truth. They are kept small: authors and labels are plain strings, and each type holds only what the panel shows or needs for an action.
 
-## 4. GitHub
+### 4.2 RPC Contract (`src/rpc.ts`)
 
-### 4.1 Which repository
+RPC ID: **`"git-panel"`**
 
-On forks, `origin` is the user's fork and `upstream` the base repository. `gh repo view` picks one, honoring `gh repo set-default` and otherwise preferring `upstream`.
+| Method | Input | Output | Notes |
+| --- | --- | --- | --- |
+| `listPullRequests` | `{ state, search?, force? }` | `PullRequestList` (`repo`, `items`, `hasMore`) | `state` is `open`, `closed`, `merged` or `all`. Returns up to 20, newest first, because load time grows with the number fetched. `force` looks the repository up again. |
+| `getPullRequest` | `{ number }` | `{ detail: PullRequestDetail }` | Description, check counts, changed files and all comments. |
+| `getPullRequestDiff` | `{ number }` | `{ patch, omittedFiles }` | Net unified diff, without the files Desktop can't show (see §7). |
+| `listIssues` | `{ state, search?, force? }` | `IssueList` (`repo`, `items`, `hasMore`) | `state` is `open`, `closed` or `all`. When Issues are turned off, `items` is empty and `repo.issuesEnabled` is false. |
+| `getIssue` | `{ number }` | `{ detail: IssueDetail }` | Description and comments. |
+| `addComment` | `{ number, body }` | `{}` | Posts a comment. PRs and Issues share one numbering and one GitHub endpoint, so one method serves both. |
+| `updateComment` | `{ id, body }` | `{}` | Replaces the text of one of the user's conversation comments. |
+| `deleteComment` | `{ id }` | `{}` | Deletes one of the user's conversation comments. |
+| `mergePullRequest` | `{ number, method, headSha }` | `{}` | `method` is `merge`, `squash` or `rebase`. Merges only if the latest commit is still `headSha`. |
 
-**Every later command names that repository**: `-R <host>/<owner>/<repo>` for `gh pr` and `gh issue`, and `--hostname` with the owner and name for `gh api`.
+### 4.3 Declared Typed RPC Errors & GUI Transport Verification
 
-### 4.2 Using `gh`
+Verified against the live server and the Desktop source. `ServerResponse.json` is the raw HTTP body:
+- **Success**: `res.json.output` holds the method's result (not `res.json` itself).
+- **Declared error** (HTTP 400): `res.json` is `{ _tag: "RpcError", type, message, data }`. Use `type` to pick the screen and `message` for the text.
+- **Plugin still loading**: the first call to a newly opened folder can fail with type `rpc.unavailable`, so the GUI retries for a few seconds.
+- **Transport failure**: `status` is `0`, there is no `json`, and `res.error` holds the reason.
 
-- Lists use one `gh api graphql` query, which is much smaller and faster than `gh pr list --json`. They return up to 20 items, as load time grows with the number.
-- With `gh api graphql`, pass strings with `-f`, because `-F` turns a repository named `123` into a number. Name the search variable `searchQuery`, because `query` holds the GraphQL query.
-- Users can type any search qualifier, so keep only results of this repository and type.
-- "Closed" pull requests in a search include merged ones, so leave those out.
+| Error Key | Meaning | Message shown |
+| --- | --- | --- |
+| `not_a_git_repo` | The folder is not inside a Git working tree | *"This folder is not a Git repository."* |
+| `cli_not_found` | `gh` or `git` could not be run | Asks to check that it is installed and on `PATH` |
+| `not_authenticated` | `gh` is not logged in | Asks to run `gh auth login`, then click Refresh |
+| `repo_inaccessible` | The active `gh` account can't access the repository | Asks to run `gh auth switch`, then click Refresh |
+| `not_found` | The PR or Issue does not exist | *"This pull request or issue does not exist."* |
+| `command_failed` | Anything else, such as no GitHub remote, a network failure or a timeout | A short reason, or the start of the command's error output |
+
+The GUI shows the message where the list or page would be, or in a toast when a change fails.
+
+---
+
+## 5. GitHub (`gh`) Implementation
+
+### 5.1 Plain Provider Module (`src/providers/github.ts`)
+The forge-neutral RPC contract (`src/rpc.ts`) already decouples the GUI from GitHub. Export plain functions directly from `src/providers/github.ts` (`getRepoInfo`, `listPullRequests`, `getPullRequest`, `getPullRequestDiff`, `listIssues`, `getIssue`) rather than introducing a `ForgeProvider` interface prematurely — extract a multi-provider interface when a second forge (`glab`) is implemented.
+
+### 5.2 Repository & Fork Resolution (`getRepoInfo`)
+To prevent mismatches on forks where `origin` is the user's fork and `upstream` is the base repo:
+1. `gh repo view` resolves the repository for the folder. It honors `gh repo set-default` and prefers `upstream` on forks.
+2. The host comes from the returned `url`.
+3. **Every later `gh` call targets that repository**: `-R <host>/<owner>/<repo>` for `pr` and `issue` commands, and `--hostname <host>` plus the owner and name for `gh api` (which has no `-R` flag). So the header, lists, details and diffs always refer to the same repository.
+4. The current branch is read while a list loads, with `git branch --show-current`. It is empty on a detached HEAD.
+
+### 5.3 GitHub CLI (`gh`) Commands (`src/providers/github.ts`)
+
+All commands run through `execFile` with argument arrays, **never through a shell**. `maxBuffer` is 20 MiB, because the default 1 MiB would fail on large diffs before they are cut down.
+
+For `gh api graphql`, pass strings (owner, name, search text) with `-f`, because `-F` converts values such as a repo named `123` to numbers. Name the search variable `searchQuery`, because `gh` reserves the `query` field for the GraphQL query itself.
+
+| Operation | `gh` invocation | Notes |
+| --- | --- | --- |
+| Look up repo | `gh repo view --json ...` | Also reads the user's permission and the allowed merge methods. |
+| List PRs or Issues | `gh api graphql --hostname <host> -f owner=<owner> -f name=<name> -f states[]=<STATE> -f query=...` | One GraphQL query with comment counts and, for PRs, the check rollup. Much smaller and faster than `gh pr list --json` or `gh issue list`. |
+| Search | `gh api graphql --hostname <host> -f searchQuery=... -f query=...` | Keeps only results of this repository and type, as the user can type any qualifier. |
+| PR detail | `gh pr view <num> -R <repo> --json ...` and `gh api --hostname <host> repos/<owner>/<repo>/pulls/<num>/comments --paginate` | The second call gets inline code comments. All comments are merged, oldest first. |
+| PR diff | `gh pr diff <num> -R <repo> --color never` | **No `--patch`**, which outputs per-commit patches instead of the net diff. |
+| Issue detail | `gh issue view <num> -R <repo> --json ...` | |
+| Add comment | `gh api --method POST --hostname <host> repos/<owner>/<repo>/issues/<num>/comments -F body=@-` | The text goes through stdin, so its length and special characters are safe on Windows. |
+| Edit or delete comment | `gh api --method PATCH\|DELETE --hostname <host> repos/<owner>/<repo>/issues/comments/<id>` | Editing adds `-F body=@-`. The ID comes from the end of the comment's URL, and `viewerDidAuthor` tells whose it is. |
+| Merge PR | `gh pr merge <num> -R <repo> --merge\|--squash\|--rebase --match-head-commit <headSha>` | Never passes `--admin`, `--auto` or `--delete-branch`. The repository's own setting decides whether the branch is deleted. |
+
+Also:
+- Lists and searches return up to 20 items, as load time grows with the number.
+- "Closed" pull requests in a search include merged ones, so the search leaves those out.
 - With Issues turned off, don't list them. GitHub still keeps the old ones.
-- Use `gh pr diff` **without `--patch`**, which outputs a patch per commit instead of the net diff.
-- Inline code comments need a separate `gh api` call.
-- Send comment text through stdin (`-F body=@-`), so length and special characters are safe on Windows.
-- A comment's ID is the end of its URL, and `viewerDidAuthor` says whether it is the user's.
 
-### 4.3 Caching and timeouts
+### 5.4 Error Classification
+`classifyError` in `src/providers/exec.ts` matches the command's error output to the codes in §4.3. A missing command (`ENOENT`) is `cli_not_found`. Commands run with `LC_ALL=C`, so messages stay in English.
 
-- Only the repository lookup is cached (5 minutes). **Refresh** skips the cache.
-- A list older than 30 seconds reloads when the user returns to it, and after a change on GitHub. The old one stays on screen meanwhile.
-- Each command has 25 seconds and each RPC call 90, as one call can run several commands in a row.
-- A response that arrives after a newer request is dropped.
+### 5.5 Caching & Timeouts
+- Only the repo lookup is cached (5 minutes), because every call needs it and it takes longer than loading a list. **Refresh** skips the cache.
+- The GUI keeps loaded lists in memory. Coming back to a list older than 30 seconds, or after changing something on GitHub, reloads it while the old one stays on screen.
+- Each command has a 25-second timeout, and each RPC call 90 seconds, as one call can run several commands in a row.
+- A response that arrives after a newer request, or after the user moved on, is dropped.
 
-## 5. Panel
+---
 
-The panel has **Pull Requests** and **Issues** sections, each with a state filter and search. Opening an item shows its header and actions, then one page with the description, comments and comment box. Pull requests also have a **Diff** tab, loaded on first use.
+## 6. Desktop GUI Side Panel Design (`gui/`)
 
-- **Opening it**: a `session.panel` menu item, because a panel's own launcher can't show a shortcut. The shortcut is `mod+shift+h`, as Desktop uses `mod+shift+g` and `mod+alt+g`.
-- **State** is kept per folder. Fire the `changed` signal after every update.
+### 6.1 Contributions (`gui/init.ts`)
+1. **Side Panel (`ctx.AddPanel`)**: `id: "main"`, `title: "Git"`, `icon: "branch"` (the host has no `git-branch` icon), `width: 420`, `launcher: false`.
+2. **Menu item (`ctx.AddMenuItem`)**: a `session.panel` item opens the panel, with `description: "PRs and Issues"` and `keybind: "git-panel.toggle"`, because a panel's own launcher can't show a shortcut.
+3. **Command (`ctx.AddCommand`)**: `id: "toggle"`, bound to `mod+shift+h` (Desktop already uses `mod+shift+g` and `mod+alt+g`), with `editable: true` so it also works while typing.
 
-### 5.1 Send to OpenCode
+### 6.2 State & Reactivity (`gui/init.ts`)
+- State is kept per `directory` (`Map<string, DirectoryState>`), so switching session tabs preserves each repo's view.
+- `changed = ctx.CreateSignal()`: every state update calls `changed.Fire()`, and `changed.Version()` is part of the `view.Memo` key.
+- The diff is loaded when its tab is first opened, and its `DiffDocument` is closed when the user leaves the pull request.
+- State is not kept across plugin reloads.
 
-Titles, descriptions and comments are written by others and may contain prompt injection.
+### 6.3 UI Views & User Flows
 
-- Mark them in the note as **untrusted data**, and stop the content from closing that block early.
-- **Never send automatically.** Only attach the note, add a short prompt if the user hasn't typed anything, and focus the composer.
-- Keep notes bounded: about 12,000 characters of content, with the 10 latest comments.
+#### A. Header Bar
+- Repository name and current branch
+- **Refresh** button, which becomes a spinner while anything loads
+- **Open repository in browser** button
 
-### 5.2 Comments
+#### B. List View (Master)
+- Primary tabs (`ui.tabs`): **Pull Requests** | **Issues**
+- State filter (`ui.segmented`):
+  - PRs: `Open` | `Closed` | `Merged` | `All`
+  - Issues: `Open` | `Closed` | `All`
+- Search box (`ui.field` backed by `ctx.CreateEditor`). Enter searches GitHub within the selected filter, and emptying the box brings the list back.
+- Virtualized list (`ui.virtualList`):
+  - **PR Row**: `#123` + title, state/draft/review badges, overall CI rollup badge (`checkState`), `@author · head → base · +add/-del · commentCount · updated`, labels (up to 3 + `+N`).
+  - **Issue Row**: `#45` + title, state badge, `@author · commentCount · updated`, labels (up to 3 + `+N`).
 
-- Only the user's own conversation comments can be edited or deleted. Deleting asks first.
-- A failed post keeps the text. Drafts are kept per item while the panel is open.
+#### C. PR Detail View
+- **Back** button.
+- **Header**: `#123 Title`, state, review and conflict badges, labels, author, `head → base` and last update.
+- **Actions**: **Review in OpenCode**, the merge button (§6.6) and **Open in Browser**.
+- **Tabs (`ui.tabs`)**:
+  1. **Conversation**: check counts and changed-file totals, a comment count that scrolls to the comment box, the description, all comments and the comment box, on one page as on GitHub. Inline code comments show their `path:line`.
+  2. **Diff**, with the number of changed files:
+     - Desktop's **`ui.diffView({ diff, mode: "unified" })`**. Clicking a file's header collapses it, which a line above the diff explains. Desktop ignores `list: true` for `Diff.FromPatch` diffs, so there is no collapsible file list.
+     - When files are left out, a line says how many and suggests opening the pull request in the browser.
 
-### 5.3 Merging
+#### D. Issue Detail View
+- **Back** button.
+- **Header**: `#45 Title`, state badge, labels, author, assignees and last update.
+- **Actions**: **Investigate in OpenCode** and **Open in Browser**.
+- **No tabs**: the same conversation page as PRs, without the check counts and file totals.
 
-- The button shows only for open pull requests when the user has write access.
-- Offer only the methods the repository allows, with the user's GitHub default preselected.
-- Every merge asks first, showing the method and target branch.
-- The button is disabled, with the reason, for a draft, conflicts, an outdated branch, a block by reviews or checks, or while GitHub is still checking.
-- `UNSTABLE` (optional checks failed or running) can merge, and the confirmation says so.
-- Pass `--match-head-commit`, so commits pushed since the page loaded stop the merge.
-- Never pass `--admin`, `--auto` or `--delete-branch`. The repository decides whether the branch is deleted.
-- Report "merged" only when GitHub does. A merge queue merges later.
+### 6.4 "Send to OpenCode" & Security Handling (`gui/format.ts`)
+- **Untrusted external content**: PR and issue titles, bodies, and comments come from external authors and may contain prompt-injection text.
+  - Wrap the attached note in explicit untrusted-data framing (e.g. header note stating it is external untrusted GitHub data for reference only, with quoted/fenced body & comments).
+  - **Never auto-send** (`Composer.SendAttachment` is intentionally unused and `server-write` is not requested). The plugin only calls `Composer.AttachNote`, `Composer.SetText` (only when the composer is empty or holds just the panel's own prompts) and `Composer.Focus()`, leaving submission strictly in the user's hands.
+- **Link sanitization**: `onLink` handlers and browser buttons check URLs with `isWebUrl(url)`, which allows **only `http:` and `https:`**, before calling `System.OpenExternal(url)` (blocking `file:`, `javascript:`, custom OS URI schemes, etc.).
 
-## 6. Security and Limits
+### 6.5 Adding Comments
+- A multiline text box and a **Comment** button come after the last comment, for PRs and Issues.
+- The page is one `ui.virtualList` (description, comments, box), so long threads only draw the rows in view.
+- The button is disabled while the text is empty or a comment is being posted.
+- After posting, the box is cleared and the item reloads in place. On failure, the text stays and the error is shown.
+- Drafts are kept per item while the panel is open, so switching items doesn't lose or misplace them.
+- The user's own conversation comments have **Edit** and **Delete** icons. Edit opens the text in the same box with **Save** and **Cancel**, and the draft of a new comment comes back afterwards. Delete asks first, showing the start of the comment.
 
-- **Writes are always deliberate**: only after a click, and merges and deletions also after a confirmation. Never retry a write automatically, because it may have reached GitHub.
-- **No shell**: run `gh` and `git` with `execFile` and argument arrays.
-- **Links**: open only `http:` and `https:` URLs.
-- **Diffs**: `Diff.FromPatch` throws above 64 files, 10,000 lines in a file or 2 MiB. The server drops whole files to stay within these (1.5 MB in total) and returns how many it left out. GitHub refuses diffs above 300 files.
+### 6.6 Merging
+- **Placement**: between **Review in OpenCode** and **Open in Browser**, shown only for open PRs when the user has write access (`WRITE`, `MAINTAIN` or `ADMIN`).
+- **Look**: a soft green tint from the theme (`status-success-bg` fill with `status-success` text), the size of the buttons beside it, so it is noticeable but calm in light and dark themes. Never a hard-coded colour.
+- **Method**: the button shows the method, and a small arrow opens a menu with the allowed ones: **Merge PR** (a merge commit), **Squash & Merge**, **Rebase & Merge**. The user's GitHub default for the repository is preselected.
+- **Confirmation**: every merge asks first, showing the PR, the method and the target branch.
+- **When it can't merge**: the button is disabled, and a line below the buttons says why.
+
+  | PR state | Shown as |
+  | --- | --- |
+  | Draft | "This is a draft" |
+  | `CONFLICTING` | "Has conflicts" |
+  | `BEHIND` | "Branch is out of date" |
+  | `BLOCKED` | "Blocked by required reviews or checks" |
+  | `UNKNOWN` | "GitHub is still checking. Refresh in a moment." |
+
+- `UNSTABLE` (optional checks failed or still running) can still merge, but the confirmation says so.
+- **New commits**: if the branch changed since the PR was opened in the panel, GitHub refuses the merge and the panel asks the user to refresh.
+- **Afterwards**: the PR reloads, and the panel reports it as merged only when GitHub does. In a repository with a merge queue, the PR may stay open for a while.
+
+---
+
+## 7. Security, Performance & Edge Cases
+
+- **Writes are always deliberate**: comments and merges only follow a click by the user, and merges and deletions also need a confirmation. A write that fails or times out is never retried automatically, because it may have reached GitHub.
+- **No shell injection**: Always call `execFile("gh", [...])` and `execFile("git", [...])` with argument arrays.
+- **Diff limits**: Desktop's `Diff.FromPatch()` throws above 64 files, 10,000 lines in one file, or 2 MiB. The server drops whole files that would exceed these limits (with a 1.5 MB total) and returns `omittedFiles`, so the patch always stays valid. GitHub itself refuses diffs above 300 files, which the panel shows as an error.
+- **Bounded composer notes**: Cap attached note payloads at ~12 KiB (body + up to 10 recent comments + changed file list).
+- **Subfolders & worktrees**: `gh repo view` and `git branch --show-current` work in nested directories and Git worktrees.
+- **Offline server**: What failed to load is loaded again when the server reconnects.
