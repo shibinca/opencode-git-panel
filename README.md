@@ -57,9 +57,18 @@ Open the **Git** side panel from a session's side region `+` menu, or press `Ctr
    }
    ```
 
-3. Launch OpenCode Desktop with hot reload enabled for GUI edits (Windows):
+3. Launch OpenCode Desktop with hot reload enabled for GUI edits. Quit it first if it is already running.
+   Windows (PowerShell):
    ```powershell
    & "$env:LOCALAPPDATA\Programs\ai.opencode.desktop\opencode-desktop.exe" --plugin-hot
+   ```
+   macOS:
+   ```sh
+   open -a OpenCode --args --plugin-hot
+   ```
+   Linux:
+   ```sh
+   opencode-desktop --plugin-hot
    ```
    *(To inspect loaded plugins and contributions, run with `--plugin-index` instead.)*
 

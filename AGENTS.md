@@ -28,6 +28,10 @@ Small, clear changes don't need approval.
 
 - Work on a branch and open a pull request. `main` does not take direct pushes.
 - Run `bun run typecheck` and `bun test` before opening one.
+- For a new feature or a change in behavior, also check before opening one
+  that `README.md` and `docs/TDD.md` still match. If not, tell the user what is
+  out of date and ask whether to update it. A bug fix that only restores the
+  documented behavior doesn't need this.
 - Do not mention Claude or any other AI agent in commit messages, PR titles or
   PR descriptions. That includes "Generated with" lines and `Co-Authored-By`
   trailers.
