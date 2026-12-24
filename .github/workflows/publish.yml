@@ -1,0 +1,40 @@
+name: Publish
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+  # Lets npm verify this workflow, so no npm token is stored.
+  id-token: write
+
+jobs:
+  publish:
+    name: Publish to npm
+    if: ${{ !github.event.release.prerelease }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+      - name: Check that the versions match the release tag
+        run: |
+          package=$(node -p "require('./package.json').version")
+          plugin=$(grep -m1 '^version' gui/plugin.toml | cut -d'"' -f2)
+          if [ "$GITHUB_REF_NAME" != "v$package" ] || [ "$package" != "$plugin" ]; then
+            echo "Tag $GITHUB_REF_NAME, package.json $package and gui/plugin.toml $plugin don't match."
+            exit 1
+          fi
+      - run: bun install --frozen-lockfile
+      - run: bun run typecheck
+      - run: bun test
+        env:
+          # One test runs gh, which needs a login here.
+          GH_TOKEN: ${{ github.token }}
+      - run: npm publish
