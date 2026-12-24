@@ -10,7 +10,7 @@ Guidance for AI agents working in this repo. The design is in `docs/TDD.md`.
   dependencies only when something needs them now.
 - Don't build for rare edge cases yet, but they must not crash the panel or
   show wrong data. A clear error message is enough.
-- v1 is complete. New features need an agreed issue first (see
+- New features need an agreed issue first (see
   `CONTRIBUTING.md`). Suggest extra work instead of adding it.
 
 ## Ask before going big
