@@ -1,5 +1,8 @@
 import type { Comment, IssueDetail, PullRequestDetail, RepoInfo } from "../src/types"
 
+export type Section = "pull-requests" | "issues"
+export type DetailTab = "conversation" | "diff"
+
 const MAX_BODY = 5_000
 const MAX_CONTENT = 12_000
 const MAX_FILES = 50
@@ -8,6 +11,30 @@ const MAX_COMMENT = 500
 
 export function isWebUrl(url: string | undefined): url is string {
   return /^https?:\/\//i.test(url ?? "")
+}
+
+/** A pull request or issue that a link points to. */
+export type ItemLink = { host: string; nameWithOwner: string; section: Section; number: number; tab: DetailTab }
+
+/** Reads a link to a page the panel can show. Others, such as a pull request's commits, give nothing. */
+export function parseItemUrl(url: string): ItemLink | undefined {
+  // GitHub uses both "files" and "changes" for the diff page.
+  const match =
+    /^https?:\/\/([^/?#@]+)\/([^/?#]+\/[^/?#]+)\/(?:issues\/([1-9]\d*)|pull\/([1-9]\d*)(\/files|\/changes)?)\/?(?:[?#].*)?$/i.exec(url.trim())
+  if (!match) return
+  const [, host, nameWithOwner, issue, pullRequest, diff] = match
+  return {
+    host,
+    nameWithOwner,
+    section: issue ? "issues" : "pull-requests",
+    number: Number(issue ?? pullRequest),
+    tab: diff ? "diff" : "conversation",
+  }
+}
+
+export function isInRepo(link: ItemLink, repo: RepoInfo): boolean {
+  const key = ({ host, nameWithOwner }: ItemLink | RepoInfo) => `${host}/${nameWithOwner}`.toLowerCase()
+  return key(link) === key(repo)
 }
 
 export function relativeTime(iso: string, now: number): string {

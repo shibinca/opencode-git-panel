@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { excerpt, issueNote, isWebUrl, mergeBlocker, pullRequestNote, relativeTime } from "../gui/format"
+import { excerpt, isInRepo, issueNote, isWebUrl, mergeBlocker, parseItemUrl, pullRequestNote, relativeTime } from "../gui/format"
 import type { PullRequestDetail, RepoInfo } from "../src/types"
 
 const repo: RepoInfo = {
@@ -85,6 +85,31 @@ test("issueNote includes the main details inside the untrusted block", () => {
 test("isWebUrl allows only http and https", () => {
   expect(isWebUrl("https://github.com")).toBe(true)
   for (const url of ["file:///etc/passwd", "javascript:alert(1)", "./docs", "", undefined]) expect(isWebUrl(url)).toBe(false)
+})
+
+describe("parseItemUrl", () => {
+  const base = "https://github.com/acme/widgets"
+
+  test("reads pull request and issue links", () => {
+    const pull = { host: "github.com", nameWithOwner: "acme/widgets", section: "pull-requests", number: 7, tab: "conversation" } as const
+    for (const end of ["", "/", "?a=b", "#issuecomment-1"]) expect(parseItemUrl(`${base}/pull/7${end}`)).toEqual(pull)
+    for (const end of ["/files", "/changes", "/files#diff-1"]) expect(parseItemUrl(`${base}/pull/7${end}`)).toEqual({ ...pull, tab: "diff" })
+    expect(parseItemUrl(`${base}/issues/9#issuecomment-1`)).toEqual({ ...pull, section: "issues", number: 9 })
+  })
+
+  test("leaves other links alone", () => {
+    for (const end of ["", "/pulls", "/issues", "/issues/new", "/issues/0", "/pull/7/commits", "/pull/7/checks", "/pull/7/files/abc", "/issues/9/files"])
+      expect(parseItemUrl(base + end)).toBeUndefined()
+    for (const url of ["file://github.com/acme/widgets/pull/7", "https://user@github.com/acme/widgets/pull/7", "docs/pull/7"])
+      expect(parseItemUrl(url)).toBeUndefined()
+  })
+
+  test("isInRepo compares host and name, ignoring case", () => {
+    const matches = (url: string) => isInRepo(parseItemUrl(url)!, repo)
+    expect(matches("https://GitHub.com/Acme/Widgets/pull/7")).toBe(true)
+    expect(matches("https://github.com/acme/other/pull/7")).toBe(false)
+    expect(matches("https://github.example.com/acme/widgets/pull/7")).toBe(false)
+  })
 })
 
 test("relativeTime", () => {
