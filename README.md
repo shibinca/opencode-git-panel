@@ -21,7 +21,7 @@ An **OpenCode V2 Desktop** side panel for your repository's GitHub **pull reques
 
 ### Current limits
 
-- GitHub only.
+- GitHub only for now. Other providers, such as GitLab, may be added later.
 - Lists and searches show up to 20 items.
 - Very large diffs are shown in part, or not at all.
 
@@ -57,9 +57,18 @@ Open the **Git** side panel from a session's side region `+` menu, or press `Ctr
    }
    ```
 
-3. Launch OpenCode Desktop with hot reload enabled for GUI edits (Windows):
+3. Launch OpenCode Desktop with hot reload enabled for GUI edits. Quit it first if it is already running.
+   Windows (PowerShell):
    ```powershell
    & "$env:LOCALAPPDATA\Programs\ai.opencode.desktop\opencode-desktop.exe" --plugin-hot
+   ```
+   macOS:
+   ```sh
+   open -a OpenCode --args --plugin-hot
+   ```
+   Linux:
+   ```sh
+   opencode-desktop --plugin-hot
    ```
    *(To inspect loaded plugins and contributions, run with `--plugin-index` instead.)*
 
@@ -80,9 +89,12 @@ bun test                # Run unit tests
 
 ## Roadmap
 
-- Comments on diff lines sent to OpenCode, split diff mode, fork repository switcher
-- GitLab (`glab`) support
-- More write actions (review, inline replies, close and reopen, draft and ready for review, create issue, check out a PR branch) and optional agent tools
+Ideas under consideration, with no promised dates:
+
+- A tab for Git branches
+- Other providers, such as GitLab
+
+Have another idea? [Open an issue](https://github.com/shibinca/opencode-git-panel/issues) first.
 
 ## Contributing
 
