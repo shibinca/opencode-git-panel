@@ -52,7 +52,7 @@ Open the **Git** side panel from a session's side region `+` menu, or press `Ctr
    ```json
    {
      "plugins": [
-       "C:/shibin/projects/opencode-git-panel"
+       "/path/to/opencode-git-panel"
      ]
    }
    ```

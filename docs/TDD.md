@@ -2,7 +2,6 @@
 
 - **Status**: Slices 1-7 built. v1 is complete.
 - **Target Platform**: OpenCode V2 (`@opencode/plugin` pinned to `2.6.6`, OpenCode Desktop GUI Contract `1.22`)
-- **Location**: `C:\shibin\projects\opencode-git-panel`
 - **Primary Forge (v1)**: GitHub via local `gh` CLI (`2.87+`)
 - **Future Forges**: GitLab (`glab`), Azure DevOps, Bitbucket behind the same forge-neutral RPC contract
 
@@ -96,7 +95,7 @@ The plugin uses OpenCode V2's **Server + RPC + Desktop GUI** split. All CLI subp
 ## 3. Project Structure & Package Exports
 
 ```text
-C:\shibin\projects\opencode-git-panel\
+opencode-git-panel/
 ├── package.json                # "@opencode/plugin": "2.6.6" (pinned)
 ├── tsconfig.json
 ├── LICENSE                     # MIT
@@ -526,7 +525,7 @@ Build vertically in thin, verifiable end-to-end slices so the experimental GUI r
    ```json
    {
      "plugins": [
-       "C:/shibin/projects/opencode-git-panel"
+       "/path/to/opencode-git-panel"
      ]
    }
    ```
