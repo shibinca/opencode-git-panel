@@ -16,4 +16,13 @@ Thanks for helping. Git Panel aims to stay small and simple. It is not meant to 
 
 To run the plugin from your clone, see [Local Development Setup](README.md#local-development-setup). The design is in [`docs/TDD.md`](docs/TDD.md).
 
+## Releasing (maintainers)
+
+1. In a pull request, set the same new version in `package.json` and `gui/plugin.toml`.
+2. After merging, publish a GitHub release on `main` with the tag `v<version>`.
+
+The `Publish` workflow checks the versions, runs the checks and stages the package on npm.
+
+3. On npmjs.com, approve it under **Staged Packages**. It isn't live until you do.
+
 Contributions are licensed under the [MIT License](LICENSE).
