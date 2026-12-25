@@ -13,7 +13,7 @@ import type {
   RepoInfo,
 } from "../src/types"
 import type { DetailTab, Section } from "./format"
-import { MAX_FAILED_CHECKS, commentContext, mergeBlocker, relativeTime } from "./format"
+import { MAX_FAILED_CHECKS, commentContext, isWebUrl, mergeBlocker, relativeTime } from "./format"
 
 const MAX_ROW_LABELS = 3
 
@@ -387,10 +387,10 @@ function summaryLine(text: string): UiNode {
 
 /** The name of a failed check. Clicking it opens the check's page. */
 function failedCheckRow(view: View, { name, url }: FailedCheck, onOpen: (url: string) => void): UiNode {
-  const link = url
-    ? ({ hover: "surface-hover", focusable: true, role: "button", label: `Open failed check ${name}`, help: name, onPress: view.Handler(() => onOpen(url)) } as const)
+  const link = isWebUrl(url)
+    ? ({ hover: "surface-hover", focusable: true, role: "button", label: `Open failed check ${name}`, onPress: view.Handler(() => onOpen(url)) } as const)
     : {}
-  return ui.row({ w: "full", py: 2, gap: 6, align: "center", radius: 4, ...link }, [
+  return ui.row({ w: "full", py: 2, gap: 6, align: "center", radius: 4, help: name, ...link }, [
     ui.icon("circle-x", { size: 14, color: "status-danger" }),
     ui.text(name, { grow: 1, shrink: true, size: 12, color: "text-strong", truncate: true }),
   ])
