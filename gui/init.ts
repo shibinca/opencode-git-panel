@@ -11,8 +11,8 @@ import type {
   PullRequestList,
   RepoInfo,
 } from "../src/types"
-import { excerpt, issueNote, isWebUrl, pullRequestNote } from "./format"
-import type { DetailTab, Section } from "./views"
+import type { DetailTab, ItemLink, Section } from "./format"
+import { excerpt, isInRepo, issueNote, isWebUrl, parseItemUrl, pullRequestNote } from "./format"
 import {
   ISSUE_FILTERS,
   MERGE_LABELS,
@@ -101,6 +101,7 @@ function moreMessage({ items, hasMore }: PullRequestList | IssueList, search: st
 
 export default plugin.defineWindow((ctx) => {
   const Server = ctx.GetService("Server")
+  const Sessions = ctx.GetService("Sessions")
   const Layout = ctx.GetService("Layout")
   const Composer = ctx.GetService("Composer")
   const System = ctx.GetService("System")
@@ -111,6 +112,12 @@ export default plugin.defineWindow((ctx) => {
 
   const changed = ctx.CreateSignal()
   const states = new Map<string, DirectoryState>()
+  /** Repositories looked up for a link to another repository, in folders where the panel wasn't opened yet. */
+  const lookedUpRepos = new Map<string, RepoInfo>()
+  /** Counts clicks on links from the chat, so a slow lookup can't replace what a later click opened. */
+  let linkClicks = 0
+  /** The latest of those clicks that opened in the panel. */
+  let shownClick = 0
   /** Every prompt line the panel has added to a composer. */
   const suggestedPrompts = new Set<string>()
 
@@ -237,7 +244,23 @@ export default plugin.defineWindow((ctx) => {
   function loadIssue(directory: string, state: DirectoryState, number: number) {
     const selected: SelectedIssue = { number, detail: { tag: "loading" } }
     state.selectedIssue = selected
-    task.spawn(() => fetchIssue(directory, state, selected))
+    task.spawn(async () => {
+      await fetchIssue(directory, state, selected)
+      if (state.selectedIssue !== selected || selected.detail.tag !== "ready") return
+      // An issue link can have the number of a pull request. GitHub then returns the pull request.
+      const item = parseItemUrl(selected.detail.value.url)
+      if (item?.section === "pull-requests") showItem(directory, state, item)
+    })
+  }
+
+  /** Opens a pull request or issue in place of what the panel shows. */
+  function showItem(directory: string, state: DirectoryState, { section, number, tab }: ItemLink) {
+    closeDetail(state)
+    state.selectedIssue = undefined
+    state.section = section
+    if (section === "issues") loadIssue(directory, state, number)
+    else loadDetail(directory, state, number, tab)
+    changed.Fire()
   }
 
   /** Brings the list up to date when the user comes back to it. */
@@ -282,17 +305,20 @@ export default plugin.defineWindow((ctx) => {
     if (section === "issues" ? state.issueSearch : state.search) setSearch(directory, state, section, "")
   })
 
-  function open(directory: string): DirectoryState {
+  /** Starts the state of a folder, with the list of open pull requests if it was just fetched. */
+  function open(directory: string, list?: PullRequestList): DirectoryState {
     const state: DirectoryState = {
+      repo: list?.repo,
       section: "pull-requests",
       filter: "open",
       search: "",
-      list: { tag: "loading" },
+      list: list ? { tag: "ready", value: list } : { tag: "loading" },
+      listLoad: list && { time: Date.now(), pending: false },
       issueFilter: "open",
       issueSearch: "",
     }
     states.set(directory, state)
-    loadList(directory, state)
+    if (!list) loadList(directory, state)
     return state
   }
 
@@ -313,6 +339,33 @@ export default plugin.defineWindow((ctx) => {
   function openUrl(url: string) {
     if (isWebUrl(url)) System.OpenExternal(url)
     else Toast.Info("Only web links can be opened")
+  }
+
+  function knownRepo(directory: string): RepoInfo | undefined {
+    return states.get(directory)?.repo ?? lookedUpRepos.get(directory)
+  }
+
+  /** Opens a link from the chat in the panel, or in the browser if it belongs to another repository. */
+  async function openItemLink(session: { id: string; directory: string }, link: ItemLink, href: string) {
+    const { id: sessionId, directory } = session
+    const click = ++linkClicks
+    let repo = knownRepo(directory)
+    let list: PullRequestList | undefined
+    if (!repo) {
+      const result = await call<PullRequestList>(directory, "listPullRequests", { state: "open" })
+      if (result.tag === "ready") list = result.value
+      repo = list?.repo
+    }
+    if (!repo || !isInRepo(link, repo)) {
+      if (repo) lookedUpRepos.set(directory, repo)
+      return openUrl(href)
+    }
+    if (click < shownClick) return
+    shownClick = click
+    const state = states.get(directory) ?? open(directory, list)
+    state.repo ??= repo
+    showItem(directory, state, link)
+    Layout.OpenPanel("main", { sessionId })
   }
 
   /** Attaches a note and suggests a prompt. The user edits and sends it. */
@@ -756,6 +809,25 @@ export default plugin.defineWindow((ctx) => {
     keybind: "git-panel.toggle",
     opened: (sessionId) => Layout.PanelState("main", sessionId) !== "closed",
     run: (sessionId) => Layout.OpenPanel("main", { sessionId }),
+  })
+
+  // Desktop never offers middle clicks to link handlers, so those still open the browser.
+  ctx.AddLinkHandler({
+    id: "item",
+    match: ({ href }) => {
+      const link = parseItemUrl(href)
+      const session = link && Sessions.Routed()
+      if (!session) return false
+      const repo = knownRepo(session.directory)
+      // Until the repository is known, take the link and look it up in `open`.
+      return !repo || isInRepo(link, repo)
+    },
+    open: ({ href }) => {
+      const link = parseItemUrl(href)
+      const session = Sessions.Routed()
+      if (link && session) task.spawn(() => openItemLink(session, link, href))
+      else openUrl(href)
+    },
   })
 
   ctx.AddPanel({

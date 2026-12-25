@@ -29,6 +29,7 @@
    - Delegate authentication to the user's existing local `gh` CLI login (`gh auth login` / `gh auth switch`). Never store tokens.
 7. **Comment**: Post a comment on a PR or an Issue at the end of its conversation (see §6.5).
 8. **Merge**: Merge a PR with any method the repository allows, after a confirmation (see §6.6).
+9. **Links from the chat**: Open PR and Issue links of the session's repository in the panel instead of the browser (see §6.7).
 
 ### 1.2 Non-Goals
 Don't add these without an agreed issue.
@@ -52,7 +53,7 @@ The plugin uses OpenCode V2's **Server + RPC + Desktop GUI** split. All CLI subp
 │ OpenCode Desktop (Window Half: gui/init.ts)                             │
 │                                                                         │
 │  ctx.AddPanel("main") ──► props.sessionId, props.directory              │
-│  ctx.AddCommand("toggle")                                               │
+│  ctx.AddCommand("toggle"), ctx.AddLinkHandler("item")                   │
 │                                                                         │
 │  UI Tree (@opencode/ui):                                                │
 │   • Repo Header + Refresh + Search/Filter                               │
@@ -217,6 +218,7 @@ Also:
 1. **Side Panel (`ctx.AddPanel`)**: `id: "main"`, `title: "Git"`, `icon: "branch"` (the host has no `git-branch` icon), `width: 420`, `launcher: false`.
 2. **Menu item (`ctx.AddMenuItem`)**: a `session.panel` item opens the panel, with `description: "PRs and Issues"` and `keybind: "git-panel.toggle"`, because a panel's own launcher can't show a shortcut.
 3. **Command (`ctx.AddCommand`)**: `id: "toggle"`, bound to `mod+shift+h` (Desktop already uses `mod+shift+g` and `mod+alt+g`), with `editable: true` so it also works while typing.
+4. **Link handler (`ctx.AddLinkHandler`)**: `id: "item"`, opens PR and Issue links in the panel (see §6.7).
 
 ### 6.2 State & Reactivity (`gui/init.ts`)
 - State is kept per `directory` (`Map<string, DirectoryState>`), so switching session tabs preserves each repo's view.
@@ -289,6 +291,12 @@ Also:
 - `UNSTABLE` (optional checks failed or still running) can still merge, but the confirmation says so.
 - **New commits**: if the branch changed since the PR was opened in the panel, GitHub refuses the merge and the panel asks the user to refresh.
 - **Afterwards**: the PR reloads, and the panel reports it as merged only when GitHub does. In a repository with a merge queue, the PR may stay open for a while.
+
+### 6.7 Links From the Chat
+- **Which links**: `/pull/<n>` and `/issues/<n>`, also with a query or an anchor, and `/pull/<n>/files` or `/changes`, which open the Diff tab. The host and repository must match the session's repository. Everything else, such as `/commits` and `/checks`, opens as before. An anchor doesn't scroll to its comment.
+- **Unknown repository**: until the panel has loaded the repository, it takes the link and looks the repository up first. If it differs or the lookup fails, the link opens with `System.OpenExternal`. That is always the system browser, even if Desktop is set to open links in OpenCode. A successful lookup is kept, so later links skip it. A slow lookup never replaces an item that a later click opened.
+- **An issue link with a PR's number** opens the PR, as on GitHub.
+- **What Desktop passes on**: only the `href`, so the session comes from `Sessions.Routed()`, and clicks with Shift, Ctrl or Alt also open the panel. It never offers middle-clicks to plugins, so they open the browser. It also offers links in Markdown files shown in its file viewer.
 
 ---
 

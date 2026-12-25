@@ -11,10 +11,8 @@ import type {
   PullRequestSummary,
   RepoInfo,
 } from "../src/types"
+import type { DetailTab, Section } from "./format"
 import { commentContext, mergeBlocker, relativeTime } from "./format"
-
-export type Section = "pull-requests" | "issues"
-export type DetailTab = "conversation" | "diff"
 
 const MAX_ROW_LABELS = 3
 
