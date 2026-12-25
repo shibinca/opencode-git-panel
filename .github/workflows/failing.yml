@@ -1,0 +1,19 @@
+name: Failing on purpose
+
+on: pull_request
+
+permissions: {}
+
+jobs:
+  short:
+    name: Lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - run: exit 1
+  long:
+    name: Integration tests with a very long name to see how the panel shortens it (ubuntu-latest, node 24, shard 1 of 4)
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - run: exit 1
