@@ -869,7 +869,7 @@ export default plugin.defineWindow((ctx) => {
       if (selected) showDraft(draftKey(directory, selected.number, selected.editing))
       else showSearch(directory, state)
       const editor = selected ? commentEditor : searchEditor
-      return view.Memo("panel", `${directory}:${version}:${editor.Version()}`, () =>
+      const build = () =>
         ui.col({ w: "full", h: "full", fill: "bg-base" }, [
           header(view, {
             repo: state.repo,
@@ -878,8 +878,11 @@ export default plugin.defineWindow((ctx) => {
             onOpen: openUrl,
           }),
           ...content(view, directory, state, version),
-        ]),
-      )
+        ])
+      // Desktop crashes when a memo keeps a diff after a file is collapsed. Remove this once the oldest
+      // version we support has the fix: https://github.com/anomalyco/opencode/issues/76242
+      const showsDiff = !state.selectedIssue && state.selected?.tab === "diff"
+      return showsDiff ? build() : view.Memo("panel", `${directory}:${version}:${editor.Version()}`, build)
     },
   })
 })

@@ -225,7 +225,7 @@ Also:
 
 ### 6.2 State & Reactivity (`gui/init.ts`)
 - State is kept per `directory` (`Map<string, DirectoryState>`), so switching session tabs preserves each repo's view.
-- `changed = ctx.CreateSignal()`: every state update calls `changed.Fire()`, and `changed.Version()` is part of the `view.Memo` key.
+- `changed = ctx.CreateSignal()`: every state update calls `changed.Fire()`, and `changed.Version()` is part of the `view.Memo` key. The Diff tab is drawn without `view.Memo`, because Desktop crashes when a memo keeps a diff after a file is collapsed ([anomalyco/opencode#76242](https://github.com/anomalyco/opencode/issues/76242)).
 - The diff is loaded when its tab is first opened, and its `DiffDocument` is closed when the user leaves the pull request.
 - State is not kept across plugin reloads.
 
