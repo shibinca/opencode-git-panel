@@ -11,13 +11,13 @@ An **OpenCode V2 Desktop** side panel for your repository's GitHub **pull reques
 ## Features
 
 - **Finds your repository** from the active session, including subfolders and worktrees. On forks it follows `gh repo set-default`, and otherwise prefers `upstream`.
-- **Pull requests**: list open, closed, merged or all, with review and check status. Open one to see its description, check counts, comments (including reviews and inline code comments) and unified diff.
+- **Pull requests**: list open, closed, merged or all, with review and check status. Open one to see its description, check counts, failed checks, comments (including reviews and inline code comments) and unified diff.
 - **Issues**: list open, closed or all, and read descriptions, assignees, labels and comments.
 - **Search**: find pull requests and issues of any age in the repository, with GitHub's search terms such as `author:` and `label:`.
 - **Comments**: add comments to pull requests and issues, and edit or delete your own.
 - **Merge**: merge commit, squash or rebase, as the repository allows, after a confirmation.
 - **Links from the chat**: clicking a link to a pull request or issue of the session's repository opens it in the panel. Middle-click opens the browser instead.
-- **Send to OpenCode**: attach a pull request or issue to the composer as context marked untrusted, with a suggested prompt. It is never sent for you.
+- **Send to OpenCode**: attach a pull request or issue to the composer as context marked untrusted, with a suggested prompt. For a pull request, that includes its failed checks. It is never sent for you.
 - **No token setup**: uses your existing `gh` login.
 
 ### Current limits

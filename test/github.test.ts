@@ -90,7 +90,7 @@ describe("pull requests", () => {
       { user: { login: "octocat" }, body: "Typo", created_at: "2026-01-02T00:00:00Z", path: "a.ts", line: 4 },
       { user: { login: "octocat" }, body: "Old", created_at: "2026-01-02T01:00:00Z", path: "a.ts", line: null },
     ])
-    const detail = parsePullRequest(json, inline, '[{"bucket":"pass"}]')
+    const detail = parsePullRequest(json, inline, '[{"bucket":"pass","name":"test","workflow":"CI","link":""}]')
     expect(detail.comments).toEqual([
       { kind: "inline", author: "octocat", body: "Typo", createdAt: "2026-01-02T00:00:00Z", path: "a.ts", line: 4 },
       { kind: "inline", author: "octocat", body: "Old", createdAt: "2026-01-02T01:00:00Z", path: "a.ts" },
@@ -108,12 +108,19 @@ describe("pull requests", () => {
     })
   })
 
-  test("counts checks", () => {
-    const checks = (...buckets: string[]) => summarizeChecks(buckets.map((bucket) => ({ bucket })))
-    expect(checks()).toEqual({ state: "none", passed: 0, failed: 0, pending: 0 })
-    expect(checks("pass", "skipping")).toEqual({ state: "success", passed: 2, failed: 0, pending: 0 })
-    expect(checks("pass", "pending")).toEqual({ state: "pending", passed: 1, failed: 0, pending: 1 })
-    expect(checks("pass", "pending", "fail", "cancel")).toEqual({ state: "failure", passed: 1, failed: 2, pending: 1 })
+  test("counts checks and names the failed ones", () => {
+    const link = "https://ci.example/1"
+    const checks = (...buckets: string[]) => summarizeChecks(buckets.map((bucket) => ({ bucket, name: bucket, workflow: "", link })))
+    expect(checks()).toEqual({ state: "none", passed: 0, failed: [], pending: 0 })
+    expect(checks("pass", "skipping")).toEqual({ state: "success", passed: 2, failed: [], pending: 0 })
+    expect(checks("pass", "pending")).toEqual({ state: "pending", passed: 1, failed: [], pending: 1 })
+    expect(checks("pass", "pending", "fail", "cancel")).toEqual({
+      state: "failure",
+      passed: 1,
+      failed: [{ name: "fail", url: link }, { name: "cancel", url: link }],
+      pending: 1,
+    })
+    expect(summarizeChecks([{ bucket: "fail", name: "test", workflow: "CI", link: "" }]).failed).toEqual([{ name: "CI / test", url: "" }])
   })
 
   test("treats only a missing set of checks as empty", () => {

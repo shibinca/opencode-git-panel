@@ -2,6 +2,7 @@ import type {
   CheckState,
   CheckSummary,
   Comment,
+  FailedCheck,
   IssueDetail,
   IssueFilter,
   IssueList,
@@ -143,15 +144,16 @@ export function parsePullRequestList(json: string): Omit<PullRequestList, "repo"
   return { items, hasMore: pageInfo.hasNextPage }
 }
 
-/** Counts the output of `gh pr checks`, which sorts every check into a bucket. */
-export function summarizeChecks(checks: { bucket: string }[]): CheckSummary {
-  const summary = { passed: 0, failed: 0, pending: 0 }
-  for (const { bucket } of checks) {
+/** Sums up the output of `gh pr checks`, which sorts every check into a bucket. */
+export function summarizeChecks(checks: { bucket: string; name: string; workflow: string; link: string }[]): CheckSummary {
+  const failed: FailedCheck[] = []
+  const summary = { passed: 0, failed, pending: 0 }
+  for (const { bucket, name, workflow, link } of checks) {
     if (bucket === "pass" || bucket === "skipping") summary.passed++
     else if (bucket === "pending") summary.pending++
-    else summary.failed++
+    else failed.push({ name: workflow ? `${workflow} / ${name}` : name, url: link })
   }
-  const state = summary.failed ? "failure" : summary.pending ? "pending" : summary.passed ? "success" : "none"
+  const state = failed.length ? "failure" : summary.pending ? "pending" : summary.passed ? "success" : "none"
   return { state, ...summary }
 }
 
@@ -368,7 +370,7 @@ export async function getPullRequest(cwd: string, number: number): Promise<PullR
     run("gh", ["pr", "view", String(number), "-R", repoFlag, "--json", PULL_REQUEST_FIELDS], cwd),
     run("gh", ["api", "--hostname", repo.host, inlinePath, "--paginate"], cwd),
     // `gh pr view` also returns older runs of a check that ran again. This keeps only the latest.
-    run("gh", ["pr", "checks", String(number), "-R", repoFlag, "--json", "bucket"], cwd).catch(noChecks),
+    run("gh", ["pr", "checks", String(number), "-R", repoFlag, "--json", "bucket,name,workflow,link"], cwd).catch(noChecks),
   ])
   return parsePullRequest(json, inlineJson, checksJson)
 }

@@ -522,7 +522,7 @@ export default plugin.defineWindow((ctx) => {
 
   async function merge(directory: string, state: DirectoryState, pr: PullRequestDetail, method: MergeMethod) {
     const { failed, pending } = pr.checks
-    const checks = failed || pending ? `\n\nChecks: ${failed} failed, ${pending} still running.` : ""
+    const checks = failed.length || pending ? `\n\nChecks: ${failed.length} failed, ${pending} still running.` : ""
     const confirmed = await Dialog.ConfirmAsync({
       title: `Merge pull request #${pr.number}?`,
       body: `${pr.title}\n\n${MERGE_LABELS[method]} into ${pr.baseRefName}.${checks}`,
@@ -566,7 +566,7 @@ export default plugin.defineWindow((ctx) => {
     state: DirectoryState,
     selected: Selected | SelectedIssue,
     item: PullRequestDetail | IssueDetail,
-    summary: string[],
+    summary: () => UiNode[],
     version: number,
   ): UiNode {
     const { number, editing } = selected
@@ -674,7 +674,7 @@ export default plugin.defineWindow((ctx) => {
               onAttach: () => attachIssue(repo, detail.value),
               onOpen: openUrl,
             }),
-            conversationView(view, directory, state, selected, detail.value, [], version),
+            conversationView(view, directory, state, selected, detail.value, () => [], version),
           ]
         : []),
     ]
@@ -717,7 +717,7 @@ export default plugin.defineWindow((ctx) => {
     version: number,
   ): (UiNode | null)[] {
     if (selected.tab === "conversation")
-      return [conversationView(view, directory, state, selected, pr, pullRequestSummary(pr), version)]
+      return [conversationView(view, directory, state, selected, pr, () => pullRequestSummary(view, pr, openUrl), version)]
     const { diff } = selected
     if (diff?.tag === "ready") return diffTab(diff.value.document, diff.value.omittedFiles)
     return [message(diff?.tag === "error" ? diff.message : "Loading diff…")]
