@@ -803,8 +803,11 @@ export default plugin.defineWindow((ctx) => {
     const hasItem = Boolean(selectedIssue ?? selected)
     if (selectedIssue) loadIssue(directory, state, selectedIssue.number)
     else if (selected) loadDetail(directory, state, selected.number, selected.tab)
-    if (state.section === "issues") loadIssues(directory, state, { force: true, quiet: hasItem && state.issues?.tag === "ready" })
-    else loadList(directory, state, { force: true, quiet: hasItem && state.list.tag === "ready" })
+    if (state.section === "issues") {
+      loadIssues(directory, state, { force: true, quiet: hasItem && state.issues?.tag === "ready" })
+      // This can show a new current branch, and going back to the pull requests may not reload them.
+      loadBranchPullRequest(directory, state)
+    } else loadList(directory, state, { force: true, quiet: hasItem && state.list.tag === "ready" })
     changed.Fire()
   }
 
