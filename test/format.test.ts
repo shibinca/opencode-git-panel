@@ -32,7 +32,7 @@ const pr: PullRequestDetail = {
   mergeable: "MERGEABLE",
   mergeState: "CLEAN",
   headSha: "a".repeat(40),
-  checks: { state: "none", passed: 0, failed: 0, pending: 0 },
+  checks: { state: "none", passed: 0, failed: [], pending: 0 },
   files: [{ path: "src/widgets.ts", additions: 1, deletions: 0 }],
   comments: [{ kind: "inline", author: "hubot", body: "Nice.", createdAt: "2026-01-01T00:00:00Z", path: "src/widgets.ts", line: 3 }],
 }
@@ -45,6 +45,16 @@ describe("pullRequestNote", () => {
     expect(note).toContain("Adds widgets.")
     expect(note).toContain("- src/widgets.ts (+1 -0)")
     expect(note).toContain("[hubot, src/widgets.ts:3] Nice.")
+  })
+
+  test("lists failed checks inside the untrusted block, even with a long description", () => {
+    expect(pullRequestNote(repo, pr)).not.toContain("Failed checks")
+    const failed = Array.from({ length: 12 }, (_, index) => ({ name: `CI / test ${index}`, url: index ? "https://ci.example/1" : "" }))
+    const note = pullRequestNote(repo, { ...pr, body: "a".repeat(100_000), checks: { state: "failure", passed: 0, failed, pending: 0 } })
+    const block = note.slice(note.indexOf("<untrusted_github_content>"))
+    expect(block).toContain("Failed checks (12):\n- CI / test 0\n- CI / test 1: https://ci.example/1\n")
+    expect(block).toContain("- and 2 more")
+    expect(block).not.toContain("CI / test 10")
   })
 
   test("content cannot close the untrusted block", () => {

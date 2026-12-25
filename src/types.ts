@@ -41,11 +41,18 @@ export interface PullRequestSummary extends PullRequestBase {
   commentCount: number
 }
 
+export interface FailedCheck {
+  /** Starts with the workflow's name, if it has one. */
+  name: string
+  /** The check's page. Empty when it has none. */
+  url: string
+}
+
 export interface CheckSummary {
   state: CheckState
   /** Includes skipped and neutral checks. */
   passed: number
-  failed: number
+  failed: FailedCheck[]
   pending: number
 }
 

@@ -8,6 +8,7 @@ const MAX_CONTENT = 12_000
 const MAX_FILES = 50
 const MAX_COMMENTS = 10
 const MAX_COMMENT = 500
+export const MAX_FAILED_CHECKS = 10
 
 export function isWebUrl(url: string | undefined): url is string {
   return /^https?:\/\//i.test(url ?? "")
@@ -84,6 +85,15 @@ function latestComments(comments: Comment[]): string[] {
   ]
 }
 
+/** Comes before the description, so a long one can't cut it off. */
+function failedChecks({ checks: { failed } }: PullRequestDetail): string[] {
+  if (!failed.length) return []
+  const lines = failed.slice(0, MAX_FAILED_CHECKS).map(({ name, url }) => (url ? `- ${name}: ${url}` : `- ${name}`))
+  const hidden = failed.length - lines.length
+  if (hidden > 0) lines.push(`- and ${hidden} more`)
+  return ["", `Failed checks (${failed.length}):`, ...lines]
+}
+
 export function pullRequestNote(repo: RepoInfo, pr: PullRequestDetail): string {
   const files = pr.files.slice(0, MAX_FILES).map((file) => `- ${file.path} (+${file.additions} -${file.deletions})`)
   const hidden = pr.changedFiles - files.length
@@ -94,6 +104,7 @@ export function pullRequestNote(repo: RepoInfo, pr: PullRequestDetail): string {
     `Author: ${pr.author}`,
     `Branches: ${pr.headRefName} into ${pr.baseRefName}`,
     `Labels: ${pr.labels.join(", ") || "none"}`,
+    ...failedChecks(pr),
     "",
     "Description:",
     truncate(pr.body.trim(), MAX_BODY) || "(empty)",

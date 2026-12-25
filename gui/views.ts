@@ -2,6 +2,7 @@ import ui from "@opencode/ui"
 import type {
   CheckState,
   Comment,
+  FailedCheck,
   IssueDetail,
   IssueFilter,
   IssueSummary,
@@ -12,7 +13,7 @@ import type {
   RepoInfo,
 } from "../src/types"
 import type { DetailTab, Section } from "./format"
-import { commentContext, mergeBlocker, relativeTime } from "./format"
+import { MAX_FAILED_CHECKS, commentContext, mergeBlocker, relativeTime } from "./format"
 
 const MAX_ROW_LABELS = 3
 
@@ -380,14 +381,30 @@ function description(view: View, body: string, onOpen: (url: string) => void): U
   return body.trim() ? markdown(view, body, onOpen) : ui.text("No description.", { color: "text-weak" })
 }
 
-/** The lines above a pull request's description. */
-export function pullRequestSummary(pr: PullRequestDetail): string[] {
-  const { checks } = pr
+function summaryLine(text: string): UiNode {
+  return ui.text(text, { w: "full", size: 12, color: "text-weak" })
+}
+
+/** The name of a failed check. Clicking it opens the check's page. */
+function failedCheckRow(view: View, { name, url }: FailedCheck, onOpen: (url: string) => void): UiNode {
+  const link = url
+    ? ({ hover: "surface-hover", focusable: true, role: "button", label: `Open failed check ${name}`, help: name, onPress: view.Handler(() => onOpen(url)) } as const)
+    : {}
+  return ui.row({ w: "full", py: 2, gap: 6, align: "center", radius: 4, ...link }, [
+    ui.icon("circle-x", { size: 14, color: "status-danger" }),
+    ui.text(name, { grow: 1, shrink: true, size: 12, color: "text-strong", truncate: true }),
+  ])
+}
+
+/** What comes above a pull request's description: the checks and the size of the change. */
+export function pullRequestSummary(view: View, pr: PullRequestDetail, onOpen: (url: string) => void): UiNode[] {
+  const { state, passed, failed, pending } = pr.checks
+  const hidden = failed.length - MAX_FAILED_CHECKS
   return [
-    checks.state === "none"
-      ? "No checks"
-      : `Checks: ${checks.passed} passed, ${checks.failed} failed, ${checks.pending} running`,
-    `${pr.changedFiles} changed files · +${pr.additions} -${pr.deletions}`,
+    summaryLine(state === "none" ? "No checks" : `Checks: ${passed} passed, ${failed.length} failed, ${pending} running`),
+    ...failed.slice(0, MAX_FAILED_CHECKS).map((check) => failedCheckRow(view, check, onOpen)),
+    ...(hidden > 0 ? [summaryLine(`and ${hidden} more failed`)] : []),
+    summaryLine(`${pr.changedFiles} changed files · +${pr.additions} -${pr.deletions}`),
   ]
 }
 
@@ -524,7 +541,7 @@ export function conversation(
   view: View,
   item: { number: number; body: string; comments: Comment[] },
   props: CommentBoxProps & CommentActions & {
-    summary: string[]
+    summary: () => UiNode[]
     version: number
     /** Set for a moment to scroll down to the comment box. */
     showComments: boolean
@@ -536,7 +553,7 @@ export function conversation(
 
   const top = () =>
     ui.col({ w: "full", px: 16, py: 8, gap: 8 }, [
-      ...props.summary.map((line) => ui.text(line, { w: "full", size: 12, color: "text-weak" })),
+      ...props.summary(),
       ui.row({ w: "full" }, [
         ui.button({
           text: commentCount(comments.length),

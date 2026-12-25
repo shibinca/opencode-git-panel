@@ -21,7 +21,7 @@
    - Gracefully show an empty state when a repository has Issues disabled.
    - Inspect an Issue's metadata (author, assignees, labels, state), Markdown description, and comments.
 4. **"Send to OpenCode" workflow**:
-   - Attach a PR or Issue (metadata, body, URL, changed file list, and recent comments) directly to the active OpenCode session's composer as a structured note card (`Composer.AttachNote`) marked clearly as **untrusted quoted external content**, and focus the composer without ever auto-sending.
+   - Attach a PR or Issue (metadata, body, URL, failed checks, changed file list, and recent comments) directly to the active OpenCode session's composer as a structured note card (`Composer.AttachNote`) marked clearly as **untrusted quoted external content**, and focus the composer without ever auto-sending.
    - Provide one button each: *Review in OpenCode* for PRs and *Investigate in OpenCode* for Issues. It attaches the note and, if the user hasn't typed anything, adds a one-line prompt they can edit before sending. Attaching several items adds one line for each.
 5. **Forge-agnostic naming & clean boundary**:
    - Use neutral naming (`opencode-git-panel`, RPC ID `git-panel`) and keep the RPC contract forge-neutral so GitLab (`glab`) can be added later without renaming the plugin or rewriting the GUI.
@@ -136,7 +136,7 @@ RPC ID: **`"git-panel"`**
 | Method | Input | Output | Notes |
 | --- | --- | --- | --- |
 | `listPullRequests` | `{ state, search?, force? }` | `PullRequestList` (`repo`, `items`, `hasMore`) | `state` is `open`, `closed`, `merged` or `all`. Returns up to 20, newest first, because load time grows with the number fetched. `force` looks the repository up again. |
-| `getPullRequest` | `{ number }` | `{ detail: PullRequestDetail }` | Description, check counts, changed files and all comments. |
+| `getPullRequest` | `{ number }` | `{ detail: PullRequestDetail }` | Description, check counts, failed checks, changed files and all comments. |
 | `getPullRequestDiff` | `{ number }` | `{ patch, omittedFiles }` | Net unified diff, without the files Desktop can't show (see §7). |
 | `listIssues` | `{ state, search?, force? }` | `IssueList` (`repo`, `items`, `hasMore`) | `state` is `open`, `closed` or `all`. When Issues are turned off, `items` is empty and `repo.issuesEnabled` is false. |
 | `getIssue` | `{ number }` | `{ detail: IssueDetail }` | Description and comments. |
@@ -190,7 +190,7 @@ For `gh api graphql`, pass strings (owner, name, search text) with `-f`, because
 | List PRs or Issues | `gh api graphql --hostname <host> -f owner=<owner> -f name=<name> -f states[]=<STATE> -f query=...` | One GraphQL query with comment counts and, for PRs, the check rollup. Much smaller and faster than `gh pr list --json` or `gh issue list`. |
 | Search | `gh api graphql --hostname <host> -f searchQuery=... -f query=...` | Keeps only results of this repository and type, as the user can type any qualifier. |
 | PR detail | `gh pr view <num> -R <repo> --json ...` and `gh api --hostname <host> repos/<owner>/<repo>/pulls/<num>/comments --paginate` | The second call gets inline code comments. All comments are merged, oldest first. |
-| PR checks | `gh pr checks <num> -R <repo> --json bucket` | Runs alongside PR detail. Unlike `gh pr view`, it leaves out older runs of a check that ran again. It fails when there are no checks, which counts as none. |
+| PR checks | `gh pr checks <num> -R <repo> --json bucket,name,workflow,link` | Runs alongside PR detail. Unlike `gh pr view`, it leaves out older runs of a check that ran again. It fails when there are no checks, which counts as none. |
 | PR diff | `gh pr diff <num> -R <repo> --color never` | **No `--patch`**, which outputs per-commit patches instead of the net diff. |
 | Issue detail | `gh issue view <num> -R <repo> --json ...` | |
 | Add comment | `gh api --method POST --hostname <host> repos/<owner>/<repo>/issues/<num>/comments -F body=@-` | The text goes through stdin, so its length and special characters are safe on Windows. |
@@ -249,7 +249,7 @@ Also:
 - **Header**: `#123 Title`, state, review and conflict badges, labels, author, `head → base` and last update.
 - **Actions**: **Review in OpenCode**, the merge button (§6.6) and **Open in Browser**.
 - **Tabs (`ui.tabs`)**:
-  1. **Conversation**: check counts and changed-file totals, a comment count that scrolls to the comment box, the description, all comments and the comment box, on one page as on GitHub. Inline code comments show their `path:line`.
+  1. **Conversation**: check counts, up to 10 failed checks by name (clicking one opens its page in the browser), changed-file totals, a comment count that scrolls to the comment box, the description, all comments and the comment box, on one page as on GitHub. Inline code comments show their `path:line`.
   2. **Diff**, with the number of changed files:
      - Desktop's **`ui.diffView({ diff, mode: "unified" })`**. Clicking a file's header collapses it, which a line above the diff explains. Desktop ignores `list: true` for `Diff.FromPatch` diffs, so there is no collapsible file list.
      - When files are left out, a line says how many and suggests opening the pull request in the browser.
@@ -306,6 +306,6 @@ Also:
 - **Writes are always deliberate**: comments and merges only follow a click by the user, and merges and deletions also need a confirmation. A write that fails or times out is never retried automatically, because it may have reached GitHub.
 - **No shell injection**: Always call `execFile("gh", [...])` and `execFile("git", [...])` with argument arrays.
 - **Diff limits**: Desktop's `Diff.FromPatch()` throws above 64 files, 10,000 lines in one file, or 2 MiB. The server drops whole files that would exceed these limits (with a 1.5 MB total) and returns `omittedFiles`, so the patch always stays valid. GitHub itself refuses diffs above 300 files, which the panel shows as an error.
-- **Bounded composer notes**: Cap attached note payloads at ~12 KiB (body + up to 10 recent comments + changed file list).
+- **Bounded composer notes**: Cap attached note payloads at ~12 KiB (up to 10 failed checks + body + up to 10 recent comments + changed file list). Failed checks come before the body, so a long one can't cut them off.
 - **Subfolders & worktrees**: `gh repo view` and `git branch --show-current` work in nested directories and Git worktrees.
 - **Offline server**: What failed to load is loaded again when the server reconnects.
