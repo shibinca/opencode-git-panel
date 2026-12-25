@@ -209,19 +209,19 @@ function issueRow(view: View, issue: IssueSummary, onSelect: (number: number) =>
   )
 }
 
-/** A shortcut to the pull request of the current branch. */
+/** A shortcut to the pull request of the current branch, in the blue of the selected tab's line. */
 export function branchShortcut(view: View, { number, title }: BranchPullRequest, onSelect: (number: number) => void): UiNode {
   const text = `This branch: #${number} ${title}`
   return ui.row({ w: "full", px: 16, pb: 8 }, [
     ui.row(
       {
-        w: "full",
+        shrink: true,
         px: 10,
         py: 6,
         gap: 6,
         align: "center",
         radius: 6,
-        border: "border-weak",
+        border: "text-interactive",
         hover: "surface-hover",
         focusable: true,
         role: "button",
@@ -230,8 +230,9 @@ export function branchShortcut(view: View, { number, title }: BranchPullRequest,
         onPress: view.Handler(() => onSelect(number)),
       },
       [
-        ui.icon("branch", { size: 14, color: "text-weak" }),
-        ui.text(text, { grow: 1, shrink: true, size: 12, color: "text-strong", truncate: true }),
+        ui.icon("branch", { size: 14, color: "text-interactive" }),
+        ui.text(text, { shrink: true, weight: "medium", color: "text-strong", truncate: true }),
+        ui.icon("chevron-right", { size: 14, color: "text-interactive" }),
       ],
     ),
   ])
