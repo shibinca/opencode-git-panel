@@ -216,6 +216,7 @@ export function branchShortcut(view: View, { number, title }: BranchPullRequest,
     ui.row(
       {
         shrink: true,
+        maxW: 425,
         px: 10,
         py: 6,
         gap: 6,
