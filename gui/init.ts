@@ -112,6 +112,12 @@ export default plugin.defineWindow((ctx) => {
 
   const changed = ctx.CreateSignal()
   const states = new Map<string, DirectoryState>()
+  /** Repositories looked up for a link to another repository, in folders where the panel wasn't opened yet. */
+  const lookedUpRepos = new Map<string, RepoInfo>()
+  /** Counts clicks on links from the chat, so a slow lookup can't replace what a later click opened. */
+  let linkClicks = 0
+  /** The latest of those clicks that opened in the panel. */
+  let shownClick = 0
   /** Every prompt line the panel has added to a composer. */
   const suggestedPrompts = new Set<string>()
 
@@ -299,17 +305,20 @@ export default plugin.defineWindow((ctx) => {
     if (section === "issues" ? state.issueSearch : state.search) setSearch(directory, state, section, "")
   })
 
-  function open(directory: string): DirectoryState {
+  /** Starts the state of a folder, with the list of open pull requests if it was just fetched. */
+  function open(directory: string, list?: PullRequestList): DirectoryState {
     const state: DirectoryState = {
+      repo: list?.repo,
       section: "pull-requests",
       filter: "open",
       search: "",
-      list: { tag: "loading" },
+      list: list ? { tag: "ready", value: list } : { tag: "loading" },
+      listLoad: list && { time: Date.now(), pending: false },
       issueFilter: "open",
       issueSearch: "",
     }
     states.set(directory, state)
-    loadList(directory, state)
+    if (!list) loadList(directory, state)
     return state
   }
 
@@ -332,16 +341,28 @@ export default plugin.defineWindow((ctx) => {
     else Toast.Info("Only web links can be opened")
   }
 
+  function knownRepo(directory: string): RepoInfo | undefined {
+    return states.get(directory)?.repo ?? lookedUpRepos.get(directory)
+  }
+
   /** Opens a link from the chat in the panel, or in the browser if it belongs to another repository. */
   async function openItemLink(session: { id: string; directory: string }, link: ItemLink, href: string) {
     const { id: sessionId, directory } = session
-    let repo = states.get(directory)?.repo
+    const click = ++linkClicks
+    let repo = knownRepo(directory)
+    let list: PullRequestList | undefined
     if (!repo) {
-      const list = await call<PullRequestList>(directory, "listPullRequests", { state: "open" })
-      if (list.tag === "ready") repo = list.value.repo
+      const result = await call<PullRequestList>(directory, "listPullRequests", { state: "open" })
+      if (result.tag === "ready") list = result.value
+      repo = list?.repo
     }
-    if (!repo || !isInRepo(link, repo)) return openUrl(href)
-    const state = states.get(directory) ?? open(directory)
+    if (!repo || !isInRepo(link, repo)) {
+      if (repo) lookedUpRepos.set(directory, repo)
+      return openUrl(href)
+    }
+    if (click < shownClick) return
+    shownClick = click
+    const state = states.get(directory) ?? open(directory, list)
     state.repo ??= repo
     showItem(directory, state, link)
     Layout.OpenPanel("main", { sessionId })
@@ -797,7 +818,7 @@ export default plugin.defineWindow((ctx) => {
       const link = parseItemUrl(href)
       const session = link && Sessions.Routed()
       if (!session) return false
-      const repo = states.get(session.directory)?.repo
+      const repo = knownRepo(session.directory)
       // Until the repository is known, take the link and look it up in `open`.
       return !repo || isInRepo(link, repo)
     },

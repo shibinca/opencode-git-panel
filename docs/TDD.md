@@ -294,7 +294,7 @@ Also:
 
 ### 6.7 Links From the Chat
 - **Which links**: `/pull/<n>` and `/issues/<n>`, also with a query or an anchor, and `/pull/<n>/files` or `/changes`, which open the Diff tab. The host and repository must match the session's repository. Everything else, such as `/commits` and `/checks`, opens as before. An anchor doesn't scroll to its comment.
-- **Unknown repository**: until the panel has loaded the repository, it takes the link and looks the repository up first. If it differs or the lookup fails, the link opens with `System.OpenExternal`. That is always the system browser, even if Desktop is set to open links in OpenCode.
+- **Unknown repository**: until the panel has loaded the repository, it takes the link and looks the repository up first. If it differs or the lookup fails, the link opens with `System.OpenExternal`. That is always the system browser, even if Desktop is set to open links in OpenCode. A successful lookup is kept, so later links skip it. A slow lookup never replaces an item that a later click opened.
 - **An issue link with a PR's number** opens the PR, as on GitHub.
 - **What Desktop passes on**: only the `href`, so the session comes from `Sessions.Routed()`, and clicks with Shift, Ctrl or Alt also open the panel. It never offers middle-clicks to plugins, so they open the browser. It also offers links in Markdown files shown in its file viewer.
 
