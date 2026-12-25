@@ -65,6 +65,8 @@ type DirectoryState = {
   listLoad?: ListLoad
   /** The current branch's open pull request. Loaded beside the list, as it takes longer. */
   branchPullRequest?: BranchPullRequest
+  /** The latest lookup of it. An older one drops its result. */
+  branchLoad?: object
   /** The open pull request. Without one, the panel shows the list. */
   selected?: Selected
   /** The merge method the user picked. Without one, their GitHub default is used. */
@@ -149,12 +151,13 @@ export default plugin.defineWindow((ctx) => {
     }
   }
 
-  /** Call it after setting `listLoad`. It is only a shortcut, so when it fails there is none. */
+  /** It is only a shortcut, so when the lookup fails there is none. */
   function loadBranchPullRequest(directory: string, state: DirectoryState) {
-    const load = state.listLoad
+    const load = {}
+    state.branchLoad = load
     task.spawn(async () => {
       const result = await call<{ pullRequest?: BranchPullRequest }>(directory, "getBranchPullRequest", {})
-      if (state.listLoad !== load) return
+      if (state.branchLoad !== load) return
       state.branchPullRequest = result.tag === "ready" ? result.value.pullRequest : undefined
       changed.Fire()
     })
