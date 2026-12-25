@@ -1,4 +1,4 @@
-import type { Comment, IssueDetail, PullRequestDetail, RepoInfo } from "../src/types"
+import type { BranchPullRequest, Comment, IssueDetail, PullRequestDetail, RepoInfo } from "../src/types"
 
 export type Section = "pull-requests" | "issues"
 export type DetailTab = "conversation" | "diff"
@@ -36,6 +36,12 @@ export function parseItemUrl(url: string): ItemLink | undefined {
 export function isInRepo(link: ItemLink, repo: RepoInfo): boolean {
   const key = ({ host, nameWithOwner }: ItemLink | RepoInfo) => `${host}/${nameWithOwner}`.toLowerCase()
   return key(link) === key(repo)
+}
+
+/** Whether a pull request still belongs to the repository and branch that the panel shows. */
+export function isBranchOf(pr: BranchPullRequest, repo: RepoInfo): boolean {
+  const link = parseItemUrl(pr.url)
+  return pr.branch === repo.currentBranch && link !== undefined && isInRepo(link, repo)
 }
 
 export function relativeTime(iso: string, now: number): string {

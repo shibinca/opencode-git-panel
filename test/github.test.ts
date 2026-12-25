@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { tmpdir } from "node:os"
 import { classifyError, GitPanelError, run } from "../src/providers/exec"
-import { filterSearch, getRepoInfo, limitDiff, noChecks, parseIssue, parseIssueList, parsePullRequest, parsePullRequestList, parseRepoView, searchText, summarizeChecks } from "../src/providers/github"
+import { filterSearch, getRepoInfo, limitDiff, noChecks, parseBranchPullRequest, parseIssue, parseIssueList, parsePullRequest, parsePullRequestList, parseRepoView, searchText, summarizeChecks } from "../src/providers/github"
 
 // Captured from gh 2.87.2 and git 2.53.0.
 const REPO_VIEW =
@@ -121,6 +121,14 @@ describe("pull requests", () => {
       pending: 1,
     })
     expect(summarizeChecks([{ bucket: "fail", name: "test", workflow: "CI", link: "" }]).failed).toEqual([{ name: "CI / test", url: "" }])
+  })
+
+  test("finds only an open pull request for the branch", () => {
+    const { number, title, url } = base
+    const json = (state: string) => JSON.stringify({ number, title, url, state })
+    expect(parseBranchPullRequest(json("OPEN"), "my-widgets")).toEqual({ branch: "my-widgets", number, title, url })
+    expect(parseBranchPullRequest(json("MERGED"), "my-widgets")).toBeUndefined()
+    expect(parseBranchPullRequest(json("CLOSED"), "my-widgets")).toBeUndefined()
   })
 
   test("treats only a missing set of checks as empty", () => {

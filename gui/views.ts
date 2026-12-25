@@ -1,5 +1,6 @@
 import ui from "@opencode/ui"
 import type {
+  BranchPullRequest,
   CheckState,
   Comment,
   FailedCheck,
@@ -206,6 +207,34 @@ function issueRow(view: View, issue: IssueSummary, onSelect: (number: number) =>
     [`@${issue.author} · ${issue.commentCount} comments · updated ${relativeTime(issue.updatedAt, Date.now())}`],
     onSelect,
   )
+}
+
+/** A shortcut to the pull request of the current branch. */
+export function branchShortcut(view: View, { number, title }: BranchPullRequest, onSelect: (number: number) => void): UiNode {
+  const text = `This branch: #${number} ${title}`
+  return ui.row({ w: "full", px: 16, pb: 8 }, [
+    ui.row(
+      {
+        w: "full",
+        px: 10,
+        py: 6,
+        gap: 6,
+        align: "center",
+        radius: 6,
+        border: "border-weak",
+        hover: "surface-hover",
+        focusable: true,
+        role: "button",
+        label: text,
+        help: title,
+        onPress: view.Handler(() => onSelect(number)),
+      },
+      [
+        ui.icon("branch", { size: 14, color: "text-weak" }),
+        ui.text(text, { grow: 1, shrink: true, size: 12, color: "text-strong", truncate: true }),
+      ],
+    ),
+  ])
 }
 
 export function pullRequestList(

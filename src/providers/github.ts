@@ -1,4 +1,5 @@
 import type {
+  BranchPullRequest,
   CheckState,
   CheckSummary,
   Comment,
@@ -360,6 +361,24 @@ export async function deleteComment(cwd: string, id: number): Promise<void> {
   const repo = await getRepoInfo(cwd)
   const path = `repos/${repo.nameWithOwner}/issues/comments/${id}`
   await run("gh", ["api", "--method", "DELETE", "--hostname", repo.host, path], cwd)
+}
+
+/** `gh pr view` also finds closed and merged pull requests. */
+export function parseBranchPullRequest(json: string, branch: string): BranchPullRequest | undefined {
+  const { number, title, url, state } = JSON.parse(json)
+  return state === "OPEN" ? { branch, number, title, url } : undefined
+}
+
+/** Without a number, `gh pr view` finds the current branch's pull request and tells apart branches of forks with the same name. */
+export async function getBranchPullRequest(cwd: string): Promise<BranchPullRequest | undefined> {
+  const branch = (await run("git", ["branch", "--show-current"], cwd)).trim()
+  if (!branch) return
+  try {
+    return parseBranchPullRequest(await run("gh", ["pr", "view", "--json", "number,title,url,state"], cwd), branch)
+  } catch (error) {
+    if (error instanceof GitPanelError && error.message.startsWith("no pull requests found")) return
+    throw error
+  }
 }
 
 export async function getPullRequest(cwd: string, number: number): Promise<PullRequestDetail> {

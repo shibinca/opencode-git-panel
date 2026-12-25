@@ -107,6 +107,15 @@ export interface PullRequestList {
   hasMore: boolean
 }
 
+/** The open pull request of the branch that is checked out. */
+export interface BranchPullRequest {
+  /** The local branch, which can have another name than the pull request's. */
+  branch: string
+  number: number
+  title: string
+  url: string
+}
+
 export type IssueFilter = "open" | "closed" | "all"
 
 interface IssueBase {
