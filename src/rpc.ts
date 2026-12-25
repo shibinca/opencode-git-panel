@@ -34,6 +34,15 @@ export const GitPanelRpc = Rpc.define({
       },
       errors,
     },
+    /** Returns `{ pullRequest?: BranchPullRequest }`, empty when the current branch has no open pull request. */
+    getBranchPullRequest: {
+      input: noData,
+      output: {
+        type: "object",
+        properties: { pullRequest: { type: "object" } },
+      },
+      errors,
+    },
     /** Returns `{ detail: PullRequestDetail }`. */
     getPullRequest: {
       input: {

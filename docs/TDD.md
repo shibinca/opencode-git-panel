@@ -136,6 +136,7 @@ RPC ID: **`"git-panel"`**
 | Method | Input | Output | Notes |
 | --- | --- | --- | --- |
 | `listPullRequests` | `{ state, search?, force? }` | `PullRequestList` (`repo`, `items`, `hasMore`) | `state` is `open`, `closed`, `merged` or `all`. Returns up to 20, newest first, because load time grows with the number fetched. `force` looks the repository up again. |
+| `getBranchPullRequest` | `{}` | `{ pullRequest? }` | The current branch's open pull request (`branch`, `number`, `title`, `url`). Empty when there is none, or on a detached HEAD. |
 | `getPullRequest` | `{ number }` | `{ detail: PullRequestDetail }` | Description, check counts, failed checks, changed files and all comments. |
 | `getPullRequestDiff` | `{ number }` | `{ patch, omittedFiles }` | Net unified diff, without the files Desktop can't show (see §7). |
 | `listIssues` | `{ state, search?, force? }` | `IssueList` (`repo`, `items`, `hasMore`) | `state` is `open`, `closed` or `all`. When Issues are turned off, `items` is empty and `repo.issuesEnabled` is false. |
@@ -175,7 +176,7 @@ The forge-neutral RPC contract (`src/rpc.ts`) already decouples the GUI from Git
 To prevent mismatches on forks where `origin` is the user's fork and `upstream` is the base repo:
 1. `gh repo view` resolves the repository for the folder. It honors `gh repo set-default` and prefers `upstream` on forks.
 2. The host comes from the returned `url`.
-3. **Every later `gh` call targets that repository**: `-R <host>/<owner>/<repo>` for `pr` and `issue` commands, and `--hostname <host>` plus the owner and name for `gh api` (which has no `-R` flag). So the header, lists, details and diffs always refer to the same repository.
+3. **Every later `gh` call targets that repository**, except the lookup of the current branch's PR, whose result the GUI compares with it: `-R <host>/<owner>/<repo>` for `pr` and `issue` commands, and `--hostname <host>` plus the owner and name for `gh api` (which has no `-R` flag). So the header, lists, details and diffs always refer to the same repository.
 4. The current branch is read while a list loads, with `git branch --show-current`. It is empty on a detached HEAD.
 
 ### 5.3 GitHub CLI (`gh`) Commands (`src/providers/github.ts`)
@@ -189,6 +190,7 @@ For `gh api graphql`, pass strings (owner, name, search text) with `-f`, because
 | Look up repo | `gh repo view --json ...` | Also reads the user's permission and the allowed merge methods. |
 | List PRs or Issues | `gh api graphql --hostname <host> -f owner=<owner> -f name=<name> -f states[]=<STATE> -f query=...` | One GraphQL query with comment counts and, for PRs, the check rollup. Much smaller and faster than `gh pr list --json` or `gh issue list`. |
 | Search | `gh api graphql --hostname <host> -f searchQuery=... -f query=...` | Keeps only results of this repository and type, as the user can type any qualifier. |
+| Current branch's PR | `gh pr view --json number,title,url,state` | Runs in the folder, without `-R` or a number, so `gh` matches the branch and its owner. Closed and merged ones are dropped. A local branch with another name than the PR's can be missed. |
 | PR detail | `gh pr view <num> -R <repo> --json ...` and `gh api --hostname <host> repos/<owner>/<repo>/pulls/<num>/comments --paginate` | The second call gets inline code comments. All comments are merged, oldest first. |
 | PR checks | `gh pr checks <num> -R <repo> --json bucket,name,workflow,link` | Runs alongside PR detail. Unlike `gh pr view`, it leaves out older runs of a check that ran again. It fails when there are no checks, which counts as none. |
 | PR diff | `gh pr diff <num> -R <repo> --color never` | **No `--patch`**, which outputs per-commit patches instead of the net diff. |
@@ -240,6 +242,7 @@ Also:
   - PRs: `Open` | `Closed` | `Merged` | `All`
   - Issues: `Open` | `Closed` | `All`
 - Search box (`ui.field` backed by `ctx.CreateEditor`). Enter searches GitHub within the selected filter, and emptying the box brings the list back.
+- **Shortcut to the current branch's PR**, above the PR list: "This branch: #18 Title". It loads beside the list, because it takes longer, and is left out when there is no open PR or the lookup fails.
 - Virtualized list (`ui.virtualList`):
   - **PR Row**: `#123` + title, state/draft/review badges, overall CI rollup badge (`checkState`), `@author · head → base · +add/-del · commentCount · updated`, labels (up to 3 + `+N`).
   - **Issue Row**: `#45` + title, state badge, `@author · commentCount · updated`, labels (up to 3 + `+N`).

@@ -3,6 +3,7 @@ import { GitPanelError } from "./providers/exec.js"
 import {
   addComment,
   deleteComment,
+  getBranchPullRequest,
   getIssue,
   getPullRequest,
   getPullRequestDiff,
@@ -36,6 +37,11 @@ export default Plugin.define({
         const { state, search, force } = input as { state: PullRequestFilter; search?: string; force?: boolean }
         return respond(context, () => listPullRequests(cwd, state, search, force))
       },
+      getBranchPullRequest: (_input, context) =>
+        respond(context, async () => {
+          const pullRequest = await getBranchPullRequest(cwd)
+          return pullRequest ? { pullRequest } : {}
+        }),
       getPullRequest: (input, context) => {
         const { number } = input as { number: number }
         return respond(context, async () => ({ detail: await getPullRequest(cwd, number) }))

@@ -1,6 +1,7 @@
 import plugin from "@opencode/plugin"
 import ui from "@opencode/ui"
 import type {
+  BranchPullRequest,
   IssueDetail,
   IssueFilter,
   IssueList,
@@ -12,12 +13,13 @@ import type {
   RepoInfo,
 } from "../src/types"
 import type { DetailTab, ItemLink, Section } from "./format"
-import { excerpt, isInRepo, issueNote, isWebUrl, parseItemUrl, pullRequestNote } from "./format"
+import { excerpt, isBranchOf, isInRepo, issueNote, isWebUrl, parseItemUrl, pullRequestNote } from "./format"
 import {
   ISSUE_FILTERS,
   MERGE_LABELS,
   MERGE_MENU,
   PULL_REQUEST_FILTERS,
+  branchShortcut,
   conversation,
   diffTab,
   filterBar,
@@ -61,6 +63,10 @@ type DirectoryState = {
   list: Load<PullRequestList>
   /** The latest load of the list. An older one drops its result. */
   listLoad?: ListLoad
+  /** The current branch's open pull request. Loaded beside the list, as it takes longer. */
+  branchPullRequest?: BranchPullRequest
+  /** The latest lookup of it. An older one drops its result. */
+  branchLoad?: object
   /** The open pull request. Without one, the panel shows the list. */
   selected?: Selected
   /** The merge method the user picked. Without one, their GitHub default is used. */
@@ -145,11 +151,24 @@ export default plugin.defineWindow((ctx) => {
     }
   }
 
+  /** It is only a shortcut, so when the lookup fails there is none. */
+  function loadBranchPullRequest(directory: string, state: DirectoryState) {
+    const load = {}
+    state.branchLoad = load
+    task.spawn(async () => {
+      const result = await call<{ pullRequest?: BranchPullRequest }>(directory, "getBranchPullRequest", {})
+      if (state.branchLoad !== load) return
+      state.branchPullRequest = result.tag === "ready" ? result.value.pullRequest : undefined
+      changed.Fire()
+    })
+  }
+
   /** A quiet load keeps the current list on screen until the new one arrives, and also if it fails. */
   function loadList(directory: string, state: DirectoryState, { force = false, quiet = false } = {}) {
     const load: ListLoad = { time: Date.now(), pending: true }
     state.listLoad = load
     if (!quiet) state.list = { tag: "loading" }
+    loadBranchPullRequest(directory, state)
     task.spawn(async () => {
       const list = await call<PullRequestList>(directory, "listPullRequests", { state: state.filter, search: state.search, force })
       if (state.listLoad !== load) return
@@ -318,7 +337,8 @@ export default plugin.defineWindow((ctx) => {
       issueSearch: "",
     }
     states.set(directory, state)
-    if (!list) loadList(directory, state)
+    if (list) loadBranchPullRequest(directory, state)
+    else loadList(directory, state)
     return state
   }
 
@@ -681,7 +701,11 @@ export default plugin.defineWindow((ctx) => {
   }
 
   function listView(view: View, directory: string, state: DirectoryState, version: number): (UiNode | null)[] {
-    const { list } = state
+    const { list, repo, branchPullRequest } = state
+    const onSelect = (number: number) => {
+      loadDetail(directory, state, number)
+      changed.Fire()
+    }
     return [
       sections(view, directory, state),
       searchField(view, searchEditor, "Search pull requests", (text) => setSearch(directory, state, "pull-requests", text)),
@@ -690,6 +714,7 @@ export default plugin.defineWindow((ctx) => {
         loadList(directory, state)
         changed.Fire()
       }),
+      repo && branchPullRequest && isBranchOf(branchPullRequest, repo) ? branchShortcut(view, branchPullRequest, onSelect) : null,
       list.tag === "loading" ? message("Loading pull requests…") : null,
       list.tag === "error" ? message(list.message) : null,
       list.tag === "ready" ? moreMessage(list.value, state.search) : null,
@@ -699,10 +724,7 @@ export default plugin.defineWindow((ctx) => {
             filter: state.filter,
             search: state.search,
             version,
-            onSelect: (number) => {
-              loadDetail(directory, state, number)
-              changed.Fire()
-            },
+            onSelect,
           })
         : null,
     ]
@@ -784,8 +806,11 @@ export default plugin.defineWindow((ctx) => {
     const hasItem = Boolean(selectedIssue ?? selected)
     if (selectedIssue) loadIssue(directory, state, selectedIssue.number)
     else if (selected) loadDetail(directory, state, selected.number, selected.tab)
-    if (state.section === "issues") loadIssues(directory, state, { force: true, quiet: hasItem && state.issues?.tag === "ready" })
-    else loadList(directory, state, { force: true, quiet: hasItem && state.list.tag === "ready" })
+    if (state.section === "issues") {
+      loadIssues(directory, state, { force: true, quiet: hasItem && state.issues?.tag === "ready" })
+      // This can show a new current branch, and going back to the pull requests may not reload them.
+      loadBranchPullRequest(directory, state)
+    } else loadList(directory, state, { force: true, quiet: hasItem && state.list.tag === "ready" })
     changed.Fire()
   }
 

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { excerpt, isInRepo, issueNote, isWebUrl, mergeBlocker, parseItemUrl, pullRequestNote, relativeTime } from "../gui/format"
+import { excerpt, isBranchOf, isInRepo, issueNote, isWebUrl, mergeBlocker, parseItemUrl, pullRequestNote, relativeTime } from "../gui/format"
 import type { PullRequestDetail, RepoInfo } from "../src/types"
 
 const repo: RepoInfo = {
@@ -120,6 +120,14 @@ describe("parseItemUrl", () => {
     expect(matches("https://github.com/acme/other/pull/7")).toBe(false)
     expect(matches("https://github.example.com/acme/widgets/pull/7")).toBe(false)
   })
+})
+
+test("isBranchOf compares the branch and the repository", () => {
+  const branchPr = { branch: "widgets", number: 7, title: "Add widgets", url: pr.url }
+  expect(isBranchOf(branchPr, { ...repo, currentBranch: "widgets" })).toBe(true)
+  expect(isBranchOf(branchPr, { ...repo, currentBranch: "main" })).toBe(false)
+  expect(isBranchOf(branchPr, repo)).toBe(false)
+  expect(isBranchOf(branchPr, { ...repo, currentBranch: "widgets", nameWithOwner: "me/widgets" })).toBe(false)
 })
 
 test("relativeTime", () => {
