@@ -118,6 +118,7 @@ describe("pull requests", () => {
 
   test("treats only a missing set of checks as empty", () => {
     expect(noChecks(classifyError("no checks reported on the 'widgets' branch"))).toBe("[]")
+    expect(noChecks(classifyError("no commit found on the pull request"))).toBe("[]")
     const offline = new GitPanelError("command_failed", OFFLINE)
     expect(() => noChecks(offline)).toThrow(offline)
   })
