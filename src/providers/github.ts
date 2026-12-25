@@ -14,7 +14,7 @@ import type {
   PullRequestSummary,
   RepoInfo,
 } from "../types.js"
-import { run } from "./exec.js"
+import { GitPanelError, run } from "./exec.js"
 
 // The lookup takes longer than loading a list, and its result rarely changes. Refresh skips the cache.
 const REPO_TTL_MS = 5 * 60_000
@@ -66,7 +66,7 @@ query($owner: String!, $name: String!, $states: [IssueState!]) {
 const ISSUE_FIELDS = "number,title,state,url,author,createdAt,updatedAt,labels,body,assignees,comments"
 
 const PULL_REQUEST_FIELDS =
-  "number,title,state,isDraft,url,author,headRefName,baseRefName,labels,reviewDecision,additions,deletions,changedFiles,createdAt,updatedAt,body,mergeable,mergeStateStatus,headRefOid,statusCheckRollup,files,comments,reviews"
+  "number,title,state,isDraft,url,author,headRefName,baseRefName,labels,reviewDecision,additions,deletions,changedFiles,createdAt,updatedAt,body,mergeable,mergeStateStatus,headRefOid,files,comments,reviews"
 
 const REPO_FIELDS =
   "nameWithOwner,url,defaultBranchRef,isPrivate,hasIssuesEnabled,viewerPermission,viewerDefaultMergeMethod,mergeCommitAllowed,squashMergeAllowed,rebaseMergeAllowed"
@@ -143,17 +143,22 @@ export function parsePullRequestList(json: string): Omit<PullRequestList, "repo"
   return { items, hasMore: pageInfo.hasNextPage }
 }
 
-/** Counts both kinds of check: `CheckRun` (status and conclusion) and `StatusContext` (state). */
-export function summarizeChecks(checks: any[]): CheckSummary {
+/** Counts the output of `gh pr checks`, which sorts every check into a bucket. */
+export function summarizeChecks(checks: { bucket: string }[]): CheckSummary {
   const summary = { passed: 0, failed: 0, pending: 0 }
-  for (const check of checks) {
-    const result = check.__typename === "CheckRun" && check.status !== "COMPLETED" ? "PENDING" : check.conclusion || check.state
-    if (["SUCCESS", "NEUTRAL", "SKIPPED"].includes(result)) summary.passed++
-    else if (["PENDING", "EXPECTED"].includes(result)) summary.pending++
+  for (const { bucket } of checks) {
+    if (bucket === "pass" || bucket === "skipping") summary.passed++
+    else if (bucket === "pending") summary.pending++
     else summary.failed++
   }
   const state = summary.failed ? "failure" : summary.pending ? "pending" : summary.passed ? "success" : "none"
   return { state, ...summary }
+}
+
+/** `gh pr checks` fails when there are no checks. */
+export function noChecks(error: unknown): string {
+  if (error instanceof GitPanelError && /^no (checks reported|commit found) on the /.test(error.message)) return "[]"
+  throw error
 }
 
 /** `gh` gives a comment's REST ID only as the end of its URL: `…#issuecomment-123`. */
@@ -214,7 +219,7 @@ export function limitDiff(diff: string): PullRequestDiff {
   return { patch: kept.join(""), omittedFiles: files.length - kept.length }
 }
 
-export function parsePullRequest(json: string, inlineJson: string): PullRequestDetail {
+export function parsePullRequest(json: string, inlineJson: string, checksJson: string): PullRequestDetail {
   const data = JSON.parse(json)
   return {
     ...parseBase(data),
@@ -223,7 +228,7 @@ export function parsePullRequest(json: string, inlineJson: string): PullRequestD
     mergeable: data.mergeable,
     mergeState: data.mergeStateStatus,
     headSha: data.headRefOid,
-    checks: summarizeChecks(data.statusCheckRollup ?? []),
+    checks: summarizeChecks(JSON.parse(checksJson)),
     files: data.files.map((file: any) => ({ path: file.path, additions: file.additions, deletions: file.deletions })),
     comments: parseComments(data.comments, data.reviews, JSON.parse(inlineJson)),
   }
@@ -357,12 +362,15 @@ export async function deleteComment(cwd: string, id: number): Promise<void> {
 
 export async function getPullRequest(cwd: string, number: number): Promise<PullRequestDetail> {
   const repo = await getRepoInfo(cwd)
+  const repoFlag = `${repo.host}/${repo.nameWithOwner}`
   const inlinePath = `repos/${repo.nameWithOwner}/pulls/${number}/comments?per_page=100`
-  const [json, inlineJson] = await Promise.all([
-    run("gh", ["pr", "view", String(number), "-R", `${repo.host}/${repo.nameWithOwner}`, "--json", PULL_REQUEST_FIELDS], cwd),
+  const [json, inlineJson, checksJson] = await Promise.all([
+    run("gh", ["pr", "view", String(number), "-R", repoFlag, "--json", PULL_REQUEST_FIELDS], cwd),
     run("gh", ["api", "--hostname", repo.host, inlinePath, "--paginate"], cwd),
+    // `gh pr view` also returns older runs of a check that ran again. This keeps only the latest.
+    run("gh", ["pr", "checks", String(number), "-R", repoFlag, "--json", "bucket"], cwd).catch(noChecks),
   ])
-  return parsePullRequest(json, inlineJson)
+  return parsePullRequest(json, inlineJson, checksJson)
 }
 
 /** The repository's own setting decides whether the branch is deleted afterwards. */

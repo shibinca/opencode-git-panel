@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { tmpdir } from "node:os"
-import { classifyError, run } from "../src/providers/exec"
-import { filterSearch, getRepoInfo, limitDiff, parseIssue, parseIssueList, parsePullRequest, parsePullRequestList, parseRepoView, searchText, summarizeChecks } from "../src/providers/github"
+import { classifyError, GitPanelError, run } from "../src/providers/exec"
+import { filterSearch, getRepoInfo, limitDiff, noChecks, parseIssue, parseIssueList, parsePullRequest, parsePullRequestList, parseRepoView, searchText, summarizeChecks } from "../src/providers/github"
 
 // Captured from gh 2.87.2 and git 2.53.0.
 const REPO_VIEW =
@@ -75,7 +75,6 @@ describe("pull requests", () => {
       mergeable: "MERGEABLE",
       mergeStateStatus: "CLEAN",
       headRefOid: "a".repeat(40),
-      statusCheckRollup: [],
       files: [{ path: "a.ts", additions: 1, deletions: 0 }],
       comments: [
         { author: { login: "hubot" }, body: "Last", createdAt: "2026-01-04T00:00:00Z", isMinimized: false },
@@ -91,7 +90,7 @@ describe("pull requests", () => {
       { user: { login: "octocat" }, body: "Typo", created_at: "2026-01-02T00:00:00Z", path: "a.ts", line: 4 },
       { user: { login: "octocat" }, body: "Old", created_at: "2026-01-02T01:00:00Z", path: "a.ts", line: null },
     ])
-    const detail = parsePullRequest(json, inline)
+    const detail = parsePullRequest(json, inline, '[{"bucket":"pass"}]')
     expect(detail.comments).toEqual([
       { kind: "inline", author: "octocat", body: "Typo", createdAt: "2026-01-02T00:00:00Z", path: "a.ts", line: 4 },
       { kind: "inline", author: "octocat", body: "Old", createdAt: "2026-01-02T01:00:00Z", path: "a.ts" },
@@ -104,20 +103,23 @@ describe("pull requests", () => {
       mergeable: "MERGEABLE",
       mergeState: "CLEAN",
       headSha: "a".repeat(40),
-      checks: { state: "none" },
+      checks: { state: "success", passed: 1 },
       files: [{ path: "a.ts", additions: 1, deletions: 0 }],
     })
   })
 
-  test("counts both kinds of check", () => {
-    const passed = { __typename: "CheckRun", status: "COMPLETED", conclusion: "SUCCESS" }
-    const skipped = { __typename: "CheckRun", status: "COMPLETED", conclusion: "SKIPPED" }
-    const running = { __typename: "CheckRun", status: "IN_PROGRESS", conclusion: "" }
-    const pending = { __typename: "StatusContext", state: "PENDING" }
-    const failed = { __typename: "StatusContext", state: "FAILURE" }
-    expect(summarizeChecks([passed, skipped])).toEqual({ state: "success", passed: 2, failed: 0, pending: 0 })
-    expect(summarizeChecks([passed, running, pending])).toEqual({ state: "pending", passed: 1, failed: 0, pending: 2 })
-    expect(summarizeChecks([passed, running, failed])).toEqual({ state: "failure", passed: 1, failed: 1, pending: 1 })
+  test("counts checks", () => {
+    const checks = (...buckets: string[]) => summarizeChecks(buckets.map((bucket) => ({ bucket })))
+    expect(checks()).toEqual({ state: "none", passed: 0, failed: 0, pending: 0 })
+    expect(checks("pass", "skipping")).toEqual({ state: "success", passed: 2, failed: 0, pending: 0 })
+    expect(checks("pass", "pending")).toEqual({ state: "pending", passed: 1, failed: 0, pending: 1 })
+    expect(checks("pass", "pending", "fail", "cancel")).toEqual({ state: "failure", passed: 1, failed: 2, pending: 1 })
+  })
+
+  test("treats only a missing set of checks as empty", () => {
+    expect(noChecks(classifyError("no checks reported on the 'widgets' branch"))).toBe("[]")
+    const offline = new GitPanelError("command_failed", OFFLINE)
+    expect(() => noChecks(offline)).toThrow(offline)
   })
 })
 
