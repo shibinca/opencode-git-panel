@@ -118,7 +118,7 @@ export default plugin.defineWindow((ctx) => {
 
   const changed = ctx.CreateSignal()
   const states = new Map<string, DirectoryState>()
-  /** Repositories looked up for a link to another repository, in folders where the panel wasn't opened yet. */
+  /** Repositories looked up for a link, in folders where the panel wasn't opened yet. */
   const lookedUpRepos = new Map<string, RepoInfo>()
   /** Counts clicks on links from the chat, so a slow lookup can't replace what a later click opened. */
   let linkClicks = 0
@@ -365,6 +365,14 @@ export default plugin.defineWindow((ctx) => {
     return states.get(directory)?.repo ?? lookedUpRepos.get(directory)
   }
 
+  /** Asks GitHub for the folder's repository and remembers it. */
+  async function lookUpRepo(directory: string): Promise<PullRequestList | undefined> {
+    const result = await call<PullRequestList>(directory, "listPullRequests", { state: "open" })
+    if (result.tag !== "ready") return
+    lookedUpRepos.set(directory, result.value.repo)
+    return result.value
+  }
+
   /** Opens a link from the chat in the panel, or in the browser if it belongs to another repository. */
   async function openItemLink(session: { id: string; directory: string }, link: ItemLink, href: string) {
     const { id: sessionId, directory } = session
@@ -372,14 +380,20 @@ export default plugin.defineWindow((ctx) => {
     let repo = knownRepo(directory)
     let list: PullRequestList | undefined
     if (!repo) {
-      const result = await call<PullRequestList>(directory, "listPullRequests", { state: "open" })
-      if (result.tag === "ready") list = result.value
+      const remotes = await call<{ names: string[] }>(directory, "getRemotes", {})
+      // When this fails, such as outside a Git repository, the full lookup would fail too.
+      const names = remotes.tag === "ready" ? remotes.value.names : []
+      if (!names.includes(link.nameWithOwner.toLowerCase())) {
+        openUrl(href)
+        // The repository can still match, such as after a rename on GitHub. Look it up for the next link.
+        if (names.length) await lookUpRepo(directory)
+        return
+      }
+      Toast.Info("Opening link…")
+      list = await lookUpRepo(directory)
       repo = list?.repo
     }
-    if (!repo || !isInRepo(link, repo)) {
-      if (repo) lookedUpRepos.set(directory, repo)
-      return openUrl(href)
-    }
+    if (!repo || !isInRepo(link, repo)) return openUrl(href)
     if (click < shownClick) return
     shownClick = click
     const state = states.get(directory) ?? open(directory, list)
