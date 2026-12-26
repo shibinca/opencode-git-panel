@@ -1,5 +1,5 @@
-import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test"
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { afterAll, beforeAll, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test"
+import { mkdir, mkdtemp, readFile, rm, stat, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { run } from "../src/providers/exec"
@@ -152,5 +152,106 @@ describe("pullBranch", () => {
     await git(theirs, "push")
     expect(await fetchBranch(mine)).toMatchObject({ ahead: 1, behind: 1 })
     await expect(pullBranch(mine, "main")).rejects.toMatchObject({ code: "command_failed" })
+  })
+})
+
+// Changes that Git itself doesn't notice, or settings that make it less careful.
+describe("never loses work", () => {
+  let folder = ""
+  let repo = ""
+  const git = (...args: string[]) => run("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", ...args], repo)
+  const file = () => join(repo, "a.txt")
+
+  beforeAll(async () => {
+    folder = await mkdtemp(join(tmpdir(), "git-panel-"))
+  })
+  afterAll(() => rm(folder, { recursive: true, force: true }))
+
+  /** "other" changes a.txt and is the upstream of "main", so both switching and pulling would replace it. */
+  beforeEach(async () => {
+    repo = await mkdtemp(join(folder, "repo-"))
+    await git("init", "-b", "main")
+    await git("config", "core.autocrlf", "false")
+    await writeFile(file(), "main\n")
+    await git("add", ".")
+    await git("commit", "-m", "1")
+    await git("switch", "-c", "other")
+    await writeFile(file(), "other\n")
+    await git("commit", "-am", "2")
+    await git("switch", "main")
+    await git("branch", "--set-upstream-to=other")
+  })
+
+  const expectBlocked = async (text: string) => {
+    expect(await switchBranch(repo, "other")).toEqual(["a.txt"])
+    expect(await pullBranch(repo, "main")).toEqual(["a.txt"])
+    expect(await readFile(file(), "utf8")).toBe(text)
+  }
+
+  test("when a file monitor misses the change", async () => {
+    const hook = join(folder, "monitor.sh").replaceAll("\\", "/")
+    await writeFile(hook, '#!/bin/sh\nprintf "token\\0"\n', { mode: 0o755 })
+    await git("config", "core.fsmonitor", hook)
+    await git("update-index", "--fsmonitor")
+    await git("status")
+    await writeFile(file(), "mine\n")
+    await expectBlocked("mine\n")
+  })
+
+  test("when the change keeps the size and time", async () => {
+    const past = new Date(Date.now() - 86_400_000)
+    await utimes(file(), past, past)
+    await git("update-index", "--refresh")
+    await writeFile(file(), "mine\n")
+    await utimes(file(), past, past)
+    expect((await stat(file())).size).toBe(5)
+    await expectBlocked("mine\n")
+  })
+
+  test("when a filter could hide the change", async () => {
+    await writeFile(join(repo, ".git", "info", "attributes"), "a.txt filter=strip\n")
+    await git("config", "filter.strip.clean", "grep -v mine")
+    await writeFile(file(), "main\nmine\n")
+    await git("add", "a.txt")
+    await expect(switchBranch(repo, "other")).rejects.toThrow("filter can hide changes in a.txt")
+    await expect(pullBranch(repo, "main")).rejects.toThrow("filter can hide changes in a.txt")
+    expect(await readFile(file(), "utf8")).toBe("main\nmine\n")
+  })
+
+  test("when commits are on no branch", async () => {
+    await git("switch", "--detach")
+    await git("commit", "--allow-empty", "-m", "mine")
+    await expect(switchBranch(repo, "other")).rejects.toThrow("aren't on any branch")
+    // They are safe once a branch has them.
+    await git("branch", "keep")
+    expect(await switchBranch(repo, "other")).toEqual([])
+  })
+
+  test("when a name looks like an option", async () => {
+    await writeFile(file(), "mine\n")
+    await expect(switchBranch(repo, "--discard-changes")).rejects.toThrow("not a valid branch name")
+    expect(await readFile(file(), "utf8")).toBe("mine\n")
+  })
+
+  test("when the user's settings squash merges", async () => {
+    await git("config", "branch.main.mergeOptions", "--squash")
+    expect(await pullBranch(repo, "main")).toEqual([])
+    expect(await git("rev-parse", "main")).toBe(await git("rev-parse", "other"))
+  })
+
+  test("when the user's settings make a fetch delete tags and branches", async () => {
+    const remote = await mkdtemp(join(folder, "remote-"))
+    await run("git", ["init", "--bare", "-b", "main", remote], folder)
+    await git("remote", "add", "origin", remote)
+    await git("push", "-u", "origin", "main")
+    await git("push", "origin", "other:main")
+    await git("update-ref", "refs/remotes/origin/main", "main")
+    await git("tag", "mine")
+    await git("config", "fetch.prune", "true")
+    await git("config", "fetch.pruneTags", "true")
+    await git("config", "--add", "remote.origin.fetch", "+refs/heads/*:refs/heads/*")
+    expect(await fetchBranch(repo)).toMatchObject({ branch: "main", ahead: 0, behind: 1 })
+    expect(await git("tag")).toContain("mine")
+    expect(await git("branch")).toContain("other")
   })
 })
