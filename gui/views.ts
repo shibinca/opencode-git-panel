@@ -331,14 +331,14 @@ type ActionProps = {
   onMenu: () => void
 }
 
-/** A button the height of a small `ui.button`, with an arrow for other actions. Only merging has the theme's soft green. */
+/** A button the height of a small `ui.button`, with an arrow for other actions. Merging is soft green, a status change has a blue outline. */
 function actionButton(view: View, props: ActionProps & { blocked: boolean }): UiNode {
   const { main, method, hasMenu, running, blocked } = props
   const label = (action: PullRequestAction) => (action === "merge" ? (method ? MERGE_LABELS[method] : "") : STATUS_LABELS[action])
   if (running) return ui.button({ text: label(running), icon: running === "merge" ? "branch" : undefined, size: "small", loading: true })
   const isGreen = main === "merge" && !blocked
-  const color = isGreen ? "status-success" : "text-base"
-  const border = isGreen ? "status-success" : "border-base"
+  const color = isGreen ? "status-success" : blocked ? "text-base" : "text-strong"
+  const border = isGreen ? "status-success" : blocked ? "border-base" : "text-interactive"
   const part = { align: "center", justify: "center", role: "button" } as const
   const press = blocked
     ? ({ disabled: true, opacity: 0.5 } as const)
@@ -348,7 +348,7 @@ function actionButton(view: View, props: ActionProps & { blocked: boolean }): Ui
       main === "merge" ? ui.icon("branch", { size: 14, color }) : null,
       ui.text(label(main), { weight: "medium", color }),
     ]),
-    hasMenu ? ui.box({ w: 1, fill: border, opacity: isGreen ? 0.4 : 1 }) : null,
+    hasMenu ? ui.box({ w: 1, fill: border, opacity: blocked ? 1 : 0.4 }) : null,
     hasMenu
       ? ui.row(
           {
@@ -363,7 +363,7 @@ function actionButton(view: View, props: ActionProps & { blocked: boolean }): Ui
             menuTrigger: true,
             onPress: view.Handler(props.onMenu),
           },
-          [ui.icon("chevron-down", { size: 14, color })],
+          [ui.icon("chevron-down", { size: 14, color: blocked ? color : border })],
         )
       : null,
   ])

@@ -295,7 +295,7 @@ One button between **Review in OpenCode** and **Open in Browser** merges the PR 
 
 **Changing the status**
 - **Who can**: only actions GitHub allows the user are shown, which includes authors without write access. GitHub also doesn't allow reopening a PR whose branch was deleted. If the first action isn't allowed, the next one takes its place.
-- **Look**: neutral, so it isn't mistaken for merging.
+- **Look**: the blue outline of the current branch's shortcut (`text-interactive`), so it is noticeable but isn't mistaken for merging.
 - **Confirmation**: only closing asks first.
 - **Afterwards**: the PR and the list reload. Only one merge or status change per PR runs at a time.
 
