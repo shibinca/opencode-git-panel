@@ -13,6 +13,7 @@ An **OpenCode V2 Desktop** side panel for your repository's GitHub **pull reques
 - **Finds your repository** from the active session, including subfolders and worktrees. On forks it follows `gh repo set-default`, and otherwise prefers `upstream`.
 - **Pull requests**: list open, closed, merged or all, with review and check status. Open one to see its description, check counts, failed checks, comments (including reviews and inline code comments) and unified diff.
 - **Current branch**: a shortcut above the list opens the pull request of the branch you are on.
+- **Switch branches**: pick another local branch at the top of the panel. Your uncommitted changes are never discarded, and switching is blocked while a session is working in the repository.
 - **Issues**: list open, closed or all, and read descriptions, assignees, labels and comments.
 - **Search**: find pull requests and issues of any age in the repository, with GitHub's search terms such as `author:` and `label:`.
 - **Comments**: add comments to pull requests and issues, and edit or delete your own.

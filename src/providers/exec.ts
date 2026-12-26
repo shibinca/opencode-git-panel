@@ -5,6 +5,8 @@ export class GitPanelError extends Error {
   constructor(
     readonly code: ErrorCode,
     message: string,
+    /** All of the command's error output, when `message` is only its start. */
+    readonly stderr = "",
   ) {
     super(message)
   }
@@ -30,18 +32,18 @@ export function classifyError(stderr: string): GitPanelError {
     return new GitPanelError("command_failed", "New commits were pushed since you opened this pull request. Refresh and check them before merging.")
   if (/diff exceeded the maximum/i.test(stderr))
     return new GitPanelError("command_failed", "GitHub cannot return a diff this large. Open the pull request in the browser instead.")
-  return new GitPanelError("command_failed", stderr.trim().slice(0, 500) || "The command failed.")
+  return new GitPanelError("command_failed", stderr.trim().slice(0, 500) || "The command failed.", stderr)
 }
 
 /** Runs a command without a shell, passing it `stdin` if given, and returns its stdout. */
-export function run(command: "git" | "gh", args: string[], cwd: string, stdin?: string): Promise<string> {
+export function run(command: "git" | "gh", args: string[], cwd: string, stdin?: string, timeout = 25_000): Promise<string> {
   return new Promise((resolve, reject) => {
     const child = execFile(
       command,
       args,
       {
         cwd,
-        timeout: 25_000,
+        timeout,
         maxBuffer: 20 * 1024 * 1024,
         windowsHide: true,
         // English messages, so classifyError can match them.

@@ -121,6 +121,17 @@ export interface BranchPullRequest {
   url: string
 }
 
+export interface BranchList {
+  /** The top folder of the working tree. */
+  root: string
+  /** Local branches: the current one, then those with the newest commits. */
+  branches: string[]
+  /** Missing on a detached HEAD. */
+  current?: string
+  /** There are older ones that are not in `branches`. */
+  hasMore: boolean
+}
+
 export type IssueFilter = "open" | "closed" | "all"
 
 interface IssueBase {

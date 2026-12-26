@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { actionChoices, excerpt, isBranchOf, isInRepo, issueNote, isWebUrl, mergeBlocker, parseItemUrl, pullRequestNote, relativeTime } from "../gui/format"
+import { actionChoices, excerpt, isBranchOf, isInFolder, isInRepo, issueNote, isWebUrl, mergeBlocker, parseItemUrl, pullRequestNote, relativeTime } from "../gui/format"
 import type { PullRequestDetail, RepoInfo } from "../src/types"
 
 const repo: RepoInfo = {
@@ -161,6 +161,15 @@ test("mergeBlocker says why a pull request can't be merged", () => {
   expect(mergeBlocker({ ...pr, mergeState: "BEHIND" })).toContain("out of date")
   expect(mergeBlocker({ ...pr, mergeState: "BLOCKED" })).toContain("Blocked")
   expect(mergeBlocker({ ...pr, mergeable: "UNKNOWN", mergeState: "UNKNOWN" })).toContain("still checking")
+})
+
+test("isInFolder finds subfolders, however Windows paths are written", () => {
+  expect(isInFolder("/work/widgets", "/work/widgets")).toBe(true)
+  expect(isInFolder("/work/widgets/src", "/work/widgets/")).toBe(true)
+  expect(isInFolder("/work/widgets-old", "/work/widgets")).toBe(false)
+  expect(isInFolder("/work", "/work/widgets")).toBe(false)
+  expect(isInFolder("/work/Widgets", "/work/widgets")).toBe(false)
+  expect(isInFolder("c:\\Work\\widgets\\src", "C:/work/Widgets")).toBe(true)
 })
 
 test("excerpt keeps the first words", () => {

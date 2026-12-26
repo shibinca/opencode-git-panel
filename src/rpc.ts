@@ -44,6 +44,39 @@ export const GitPanelRpc = Rpc.define({
       },
       errors,
     },
+    /** Returns `BranchList`. */
+    listBranches: {
+      input: noData,
+      output: {
+        type: "object",
+        properties: {
+          root: { type: "string" },
+          branches: { type: "array" },
+          current: { type: "string" },
+          hasMore: { type: "boolean" },
+        },
+        required: ["root", "branches", "hasMore"],
+      },
+      errors,
+    },
+    /**
+     * Switches to a local branch. Returns `{ blockedBy: string[] }`, the files with changes that Git would have
+     * to overwrite. When there are any, nothing was changed.
+     */
+    switchBranch: {
+      input: {
+        type: "object",
+        properties: { branch: { type: "string", minLength: 1 } },
+        required: ["branch"],
+        additionalProperties: false,
+      },
+      output: {
+        type: "object",
+        properties: { blockedBy: { type: "array" } },
+        required: ["blockedBy"],
+      },
+      errors,
+    },
     /** Returns `{ pullRequest?: BranchPullRequest }`, empty when the current branch has no open pull request. */
     getBranchPullRequest: {
       input: noData,

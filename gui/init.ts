@@ -1,6 +1,7 @@
 import plugin from "@opencode/plugin"
 import ui from "@opencode/ui"
 import type {
+  BranchList,
   BranchPullRequest,
   IssueDetail,
   IssueFilter,
@@ -14,9 +15,10 @@ import type {
   StatusAction,
 } from "../src/types"
 import type { ActionChoices, DetailTab, ItemLink, PullRequestAction, Section } from "./format"
-import { actionChoices, excerpt, isBranchOf, isInRepo, issueNote, isWebUrl, parseItemUrl, pullRequestNote } from "./format"
+import { actionChoices, excerpt, isBranchOf, isInFolder, isInRepo, issueNote, isWebUrl, parseItemUrl, pullRequestNote } from "./format"
 import {
   ACTION_MENU,
+  BRANCH_MENU,
   ISSUE_FILTERS,
   MERGE_LABELS,
   PULL_REQUEST_FILTERS,
@@ -97,6 +99,8 @@ const STALE_MS = 30_000
 // The server allows 25 seconds per command and runs up to three in a row.
 const RPC_TIMEOUT_SECONDS = 90
 
+const MAX_BLOCKING_FILES = 10
+
 const STATUS_ACTIONS: StatusAction[] = ["ready", "draft", "close", "reopen"]
 
 /** What to say after a status change. */
@@ -145,6 +149,8 @@ export default plugin.defineWindow((ctx) => {
   let activeDraft = ""
   /** Drafts, comments, merges and status changes on their way to GitHub. */
   const posting = new Set<string>()
+  /** Folders where the branches are being read or switched. */
+  const switching = new Set<string>()
 
   async function call<T>(directory: string, method: string, input: object): Promise<Load<T>> {
     const send = () =>
@@ -420,13 +426,84 @@ export default plugin.defineWindow((ctx) => {
       Toast.Error("Could not attach the note", "Open a session with a composer first.")
       return
     }
+    suggestPrompt(prompt)
+  }
+
+  /** Adds a prompt to an empty composer or below our own lines, never to what the user wrote. Returns whether it is there. */
+  function suggestPrompt(prompt: string): boolean {
     const lines = Composer.Text().split("\n").map((line) => line.trim()).filter(Boolean)
-    // Only add to an empty composer or below our own lines, never to what the user wrote.
-    if (lines.every((line) => suggestedPrompts.has(line)) && !lines.includes(prompt)) {
+    const canAdd = lines.every((line) => suggestedPrompts.has(line))
+    if (canAdd && !lines.includes(prompt)) {
       Composer.SetText([...lines, prompt].join("\n"))
       suggestedPrompts.add(prompt)
     }
     Composer.Focus()
+    return canAdd
+  }
+
+  /** Shows the folder as busy while a branch command runs. */
+  async function branchCall<T>(directory: string, method: string, input: object): Promise<Load<T>> {
+    switching.add(directory)
+    changed.Fire()
+    const result = await call<T>(directory, method, input)
+    switching.delete(directory)
+    changed.Fire()
+    return result
+  }
+
+  async function chooseBranch(directory: string, state: DirectoryState) {
+    if (switching.has(directory)) return
+    const list = await branchCall<BranchList>(directory, "listBranches", {})
+    if (list.tag === "error") Toast.Error("Could not list the branches", list.message)
+    if (list.tag !== "ready") return
+    const { root, branches, current, hasMore } = list.value
+    const picked = await Menu.OpenAsync({
+      anchorKey: BRANCH_MENU,
+      align: "end",
+      label: "Switch branch",
+      items: [
+        ...branches.map((branch) => ({ id: branch, title: branch, checked: branch === current })),
+        ...(hasMore ? [{ title: `Only ${branches.length} branches are shown`, enabled: false }] : []),
+      ],
+    })
+    if (picked && picked !== current && branches.includes(picked)) await switchBranch(directory, state, root, picked)
+  }
+
+  async function switchBranch(directory: string, state: DirectoryState, root: string, branch: string) {
+    // Switching would change the files underneath an agent.
+    const active = Sessions.List().find(
+      (session) =>
+        (session.busy || session.status === "waiting-permission" || session.status === "waiting-question") &&
+        (session.directory === directory || isInFolder(session.directory, root)),
+    )
+    if (active) {
+      Toast.Error("Can't switch branches now", `“${active.title}” is still working or waiting for an answer in this repository.`)
+      return
+    }
+    const result = await branchCall<{ blockedBy: string[] }>(directory, "switchBranch", { branch })
+    if (result.tag === "error") Toast.Error(`Could not switch to ${branch}`, result.message)
+    if (result.tag !== "ready") return
+    const { blockedBy } = result.value
+    if (blockedBy.length) return offerHelp(branch, blockedBy)
+    if (state.repo) state.repo = { ...state.repo, currentBranch: branch }
+    // Also replaces a load that may have read the old branch.
+    loadList(directory, state, { quiet: state.list.tag === "ready" })
+    if (state.issuesLoad?.pending) loadIssues(directory, state, { quiet: state.issues?.tag === "ready" })
+  }
+
+  /** Says which changes are in the way of a switch. OpenCode can help, but the user edits and sends the prompt. */
+  async function offerHelp(branch: string, files: string[]) {
+    const hidden = files.length - MAX_BLOCKING_FILES
+    const names = [...files.slice(0, MAX_BLOCKING_FILES), ...(hidden > 0 ? [`and ${hidden} more`] : [])]
+    const confirmed = await Dialog.ConfirmAsync({
+      title: `Can't switch to ${branch} yet`,
+      body: `These files have changes that would be overwritten:\n\n${names.join("\n")}\n\nCommit or stash them first.`,
+      confirmLabel: "Ask OpenCode",
+    })
+    if (!confirmed) return
+    if (!Composer.Active()) Toast.Error("Could not add the prompt", "Open a session with a composer first.")
+    else if (!suggestPrompt(`Commit or stash my changes so I can switch to \`${branch}\`.`))
+      Toast.Info("The composer already has text", "Send or clear it, then try again.")
   }
 
   function attachPullRequest(repo: RepoInfo, pr: PullRequestDetail) {
@@ -947,6 +1024,8 @@ export default plugin.defineWindow((ctx) => {
           header(view, {
             repo: state.repo,
             loading: isLoading(state),
+            switching: switching.has(directory),
+            onBranch: () => chooseBranch(directory, state),
             onRefresh: () => refresh(directory, state),
             onOpen: openUrl,
           }),
