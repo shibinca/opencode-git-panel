@@ -381,10 +381,12 @@ export default plugin.defineWindow((ctx) => {
     let list: PullRequestList | undefined
     if (!repo) {
       const remotes = await call<{ names: string[] }>(directory, "getRemotes", {})
-      if (remotes.tag === "ready" && !remotes.value.names.includes(link.nameWithOwner.toLowerCase())) {
+      // When this fails, such as outside a Git repository, the full lookup would fail too.
+      const names = remotes.tag === "ready" ? remotes.value.names : []
+      if (!names.includes(link.nameWithOwner.toLowerCase())) {
         openUrl(href)
         // The repository can still match, such as after a rename on GitHub. Look it up for the next link.
-        await lookUpRepo(directory)
+        if (names.length) await lookUpRepo(directory)
         return
       }
       Toast.Info("Opening link…")

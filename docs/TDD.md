@@ -301,7 +301,8 @@ Also:
 - **Which links**: `/pull/<n>` and `/issues/<n>`, also with a query or an anchor, and `/pull/<n>/files` or `/changes`, which open the Diff tab. The host and repository must match the session's repository. Everything else, such as `/commits` and `/checks`, opens as before. An anchor doesn't scroll to its comment.
 - **Unknown repository**: until the panel has loaded the repository, it takes the link and compares it with the folder's Git remotes (`git remote -v`), which needs no network call. Only `owner/name` is compared, as an SSH alias can hide the host.
   - **No remote matches**: the link opens in the browser right away, and the repository is looked up in the background for later links. So the first link can open in the browser by mistake if the repository was renamed on GitHub, or if `gh repo set-default` points to one that isn't a remote.
-  - **A remote matches, or the remotes can't be read**: the panel shows "Opening link…" and looks the repository up first. If it differs or the lookup fails, the link opens in the browser.
+  - **There are no remotes, or they can't be read**: the link opens in the browser, without a lookup, as that would fail too.
+  - **A remote matches**: the panel shows "Opening link…" and looks the repository up first. If it differs or the lookup fails, the link opens in the browser.
   - A successful lookup is kept, so later links skip all this. A slow lookup never replaces an item that a later click opened.
   - These links open with `System.OpenExternal`. That is always the system browser, even if Desktop is set to open links in OpenCode.
 - **An issue link with a PR's number** opens the PR, as on GitHub.
