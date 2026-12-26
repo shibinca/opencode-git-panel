@@ -280,6 +280,20 @@ export async function getRepoInfo(cwd: string, force = false): Promise<RepoInfo>
   return repo
 }
 
+/**
+ * Reads the `owner/name` of each remote from `git remote -v`, in lower case. It leaves out the host,
+ * as an SSH alias can stand in for it.
+ */
+export function parseRemotes(output: string): string[] {
+  const names = [...output.matchAll(/[/:]([^/:\s]+\/[^/:\s]+?)(?:\.git)?\/? \((?:fetch|push)\)/g)].map((match) => match[1].toLowerCase())
+  return [...new Set(names)]
+}
+
+/** Needs no network, so it is much faster than `getRepoInfo`. */
+export async function getRemotes(cwd: string): Promise<string[]> {
+  return parseRemotes(await run("git", ["remote", "-v"], cwd))
+}
+
 /** Adds the current branch while a list loads, so it is never out of date and costs no extra time. */
 async function withBranch(cwd: string, repo: RepoInfo, list: Promise<string>): Promise<{ repo: RepoInfo; json: string }> {
   const [json, branch] = await Promise.all([list, run("git", ["branch", "--show-current"], cwd)])

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { tmpdir } from "node:os"
 import { classifyError, GitPanelError, run } from "../src/providers/exec"
-import { filterSearch, getRepoInfo, limitDiff, noChecks, parseBranchPullRequest, parseIssue, parseIssueList, parsePullRequest, parsePullRequestList, parseRepoView, searchText, summarizeChecks } from "../src/providers/github"
+import { filterSearch, getRepoInfo, limitDiff, noChecks, parseBranchPullRequest, parseIssue, parseIssueList, parsePullRequest, parsePullRequestList, parseRemotes, parseRepoView, searchText, summarizeChecks } from "../src/providers/github"
 
 // Captured from gh 2.87.2 and git 2.53.0.
 const REPO_VIEW =
@@ -31,6 +31,34 @@ describe("parseRepoView", () => {
 
   test("offers no merge methods without write access", () => {
     expect(parseRepoView(REPO_VIEW.replace("WRITE", "READ")).mergeMethods).toEqual([])
+  })
+})
+
+describe("parseRemotes", () => {
+  test.each([
+    "https://github.com/acme/widgets.git",
+    "https://github.com/Acme/Widgets",
+    "https://github.com/acme/widgets/",
+    "https://user@github.com/acme/widgets.git",
+    "git@github.com:acme/widgets.git",
+    "git@work:acme/widgets.git",
+    "ssh://git@github.com:22/acme/widgets.git",
+  ])("reads %s", (url) => {
+    expect(parseRemotes(`origin\t${url} (fetch)\norigin\t${url} (push)\n`)).toEqual(["acme/widgets"])
+  })
+
+  test("reads every remote and keeps dots in names", () => {
+    const output = [
+      "origin\tgit@github.com:me/widgets.js.git (fetch) [blob:none]",
+      "origin\tgit@github.com:me/widgets.js.git (push)",
+      "upstream\thttps://github.com/acme/widgets.js (fetch)",
+      "upstream\thttps://github.com/acme/widgets.js (push)",
+    ].join("\n")
+    expect(parseRemotes(output)).toEqual(["me/widgets.js", "acme/widgets.js"])
+  })
+
+  test("gives nothing without remotes", () => {
+    expect(parseRemotes("")).toEqual([])
   })
 })
 

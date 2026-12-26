@@ -15,6 +15,16 @@ const errors = {
 export const GitPanelRpc = Rpc.define({
   id: "git-panel",
   methods: {
+    /** Returns `{ names: string[] }`, the lower-case `owner/name` of each Git remote. */
+    getRemotes: {
+      input: noData,
+      output: {
+        type: "object",
+        properties: { names: { type: "array" } },
+        required: ["names"],
+      },
+      errors,
+    },
     /** Returns `PullRequestList`. */
     listPullRequests: {
       input: {

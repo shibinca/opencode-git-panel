@@ -7,6 +7,7 @@ import {
   getIssue,
   getPullRequest,
   getPullRequestDiff,
+  getRemotes,
   listIssues,
   listPullRequests,
   mergePullRequest,
@@ -33,6 +34,7 @@ export default Plugin.define({
   async setup(ctx) {
     const cwd = ctx.location.directory
     await ctx.rpc.register(GitPanelRpc, {
+      getRemotes: (_input, context) => respond(context, async () => ({ names: await getRemotes(cwd) })),
       listPullRequests: (input, context) => {
         const { state, search, force } = input as { state: PullRequestFilter; search?: string; force?: boolean }
         return respond(context, () => listPullRequests(cwd, state, search, force))
