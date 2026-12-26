@@ -2,6 +2,7 @@ import { Plugin } from "@opencode/plugin"
 import { GitPanelError } from "./providers/exec.js"
 import {
   addComment,
+  changePullRequestStatus,
   deleteComment,
   getBranchPullRequest,
   getIssue,
@@ -14,7 +15,7 @@ import {
   updateComment,
 } from "./providers/github.js"
 import { GitPanelRpc } from "./rpc.js"
-import type { ErrorCode, IssueFilter, MergeMethod, PullRequestFilter } from "./types.js"
+import type { ErrorCode, IssueFilter, MergeMethod, PullRequestFilter, StatusAction } from "./types.js"
 
 /** Turns a `GitPanelError` into a declared RPC error. */
 async function respond<T, E>(
@@ -64,6 +65,13 @@ export default Plugin.define({
         const { number, body } = input as { number: number; body: string }
         return respond(context, async () => {
           await addComment(cwd, number, body)
+          return {}
+        })
+      },
+      changePullRequestStatus: (input, context) => {
+        const { number, action } = input as { number: number; action: StatusAction }
+        return respond(context, async () => {
+          await changePullRequestStatus(cwd, number, action)
           return {}
         })
       },

@@ -148,6 +148,20 @@ export const GitPanelRpc = Rpc.define({
       output: noData,
       errors,
     },
+    /** Marks a pull request as ready, converts it to a draft, closes it or reopens it. */
+    changePullRequestStatus: {
+      input: {
+        type: "object",
+        properties: {
+          number: { type: "integer", minimum: 1 },
+          action: { type: "string", enum: ["ready", "draft", "close", "reopen"] },
+        },
+        required: ["number", "action"],
+        additionalProperties: false,
+      },
+      output: noData,
+      errors,
+    },
     /** Merges a pull request, only if `headSha` is still its latest commit. */
     mergePullRequest: {
       input: {

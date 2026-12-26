@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { excerpt, isBranchOf, isInRepo, issueNote, isWebUrl, mergeBlocker, parseItemUrl, pullRequestNote, relativeTime } from "../gui/format"
+import { actionChoices, excerpt, isBranchOf, isInRepo, issueNote, isWebUrl, mergeBlocker, parseItemUrl, pullRequestNote, relativeTime } from "../gui/format"
 import type { PullRequestDetail, RepoInfo } from "../src/types"
 
 const repo: RepoInfo = {
@@ -32,6 +32,7 @@ const pr: PullRequestDetail = {
   mergeable: "MERGEABLE",
   mergeState: "CLEAN",
   headSha: "a".repeat(40),
+  statusActions: ["draft", "close"],
   checks: { state: "none", passed: 0, failed: [], pending: 0 },
   files: [{ path: "src/widgets.ts", additions: 1, deletions: 0 }],
   comments: [{ kind: "inline", author: "hubot", body: "Nice.", createdAt: "2026-01-01T00:00:00Z", path: "src/widgets.ts", line: 3 }],
@@ -137,10 +138,24 @@ test("relativeTime", () => {
   expect(relativeTime("2026-10-01T00:00:00Z", now)).toBe("2mo ago")
 })
 
+test("actionChoices follows the status and what the user can do", () => {
+  expect(actionChoices(pr, ["squash", "merge"])).toEqual({ main: "merge", methods: ["squash", "merge"], statuses: ["draft", "close"] })
+  // One method leaves nothing to choose.
+  expect(actionChoices(pr, ["squash"])).toEqual({ main: "merge", methods: [], statuses: ["draft", "close"] })
+  // An author without write access.
+  expect(actionChoices(pr, [])).toEqual({ main: "draft", methods: [], statuses: ["close"] })
+  expect(actionChoices({ ...pr, isDraft: true, statusActions: ["ready", "close"] }, ["squash", "merge"])).toEqual({
+    main: "ready",
+    methods: [],
+    statuses: ["close"],
+  })
+  expect(actionChoices({ ...pr, state: "CLOSED", statusActions: ["reopen"] }, ["squash"])).toEqual({ main: "reopen", methods: [], statuses: [] })
+  expect(actionChoices({ ...pr, state: "MERGED", statusActions: [] }, ["squash"]).main).toBeUndefined()
+})
+
 test("mergeBlocker says why a pull request can't be merged", () => {
   expect(mergeBlocker(pr)).toBeUndefined()
   expect(mergeBlocker({ ...pr, mergeState: "UNSTABLE" })).toBeUndefined()
-  expect(mergeBlocker({ ...pr, isDraft: true, mergeState: "DRAFT" })).toContain("draft")
   expect(mergeBlocker({ ...pr, mergeable: "CONFLICTING", mergeState: "DIRTY" })).toContain("conflicts")
   expect(mergeBlocker({ ...pr, mergeState: "DIRTY" })).toContain("conflicts")
   expect(mergeBlocker({ ...pr, mergeState: "BEHIND" })).toContain("out of date")

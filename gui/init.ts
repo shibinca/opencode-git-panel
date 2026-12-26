@@ -11,14 +11,16 @@ import type {
   PullRequestFilter,
   PullRequestList,
   RepoInfo,
+  StatusAction,
 } from "../src/types"
-import type { DetailTab, ItemLink, Section } from "./format"
-import { excerpt, isBranchOf, isInRepo, issueNote, isWebUrl, parseItemUrl, pullRequestNote } from "./format"
+import type { ActionChoices, DetailTab, ItemLink, PullRequestAction, Section } from "./format"
+import { actionChoices, excerpt, isBranchOf, isInRepo, issueNote, isWebUrl, parseItemUrl, pullRequestNote } from "./format"
 import {
+  ACTION_MENU,
   ISSUE_FILTERS,
   MERGE_LABELS,
-  MERGE_MENU,
   PULL_REQUEST_FILTERS,
+  STATUS_LABELS,
   branchShortcut,
   conversation,
   diffTab,
@@ -95,6 +97,16 @@ const STALE_MS = 30_000
 // The server allows 25 seconds per command and runs up to three in a row.
 const RPC_TIMEOUT_SECONDS = 90
 
+const STATUS_ACTIONS: StatusAction[] = ["ready", "draft", "close", "reopen"]
+
+/** What to say after a status change. */
+const STATUS_DONE: Record<StatusAction, (item: string) => string> = {
+  ready: (item) => `Marked ${item} as ready for review`,
+  draft: (item) => `Converted ${item} to a draft`,
+  close: (item) => `Closed ${item}`,
+  reopen: (item) => `Reopened ${item}`,
+}
+
 /** Says that a list is cut short. Filtering a search can leave nothing to show, and then the list says so itself. */
 function moreMessage({ items, hasMore }: PullRequestList | IssueList, search: string): UiNode | null {
   if (!hasMore || !items.length) return null
@@ -131,7 +143,7 @@ export default plugin.defineWindow((ctx) => {
   const commentEditor = ctx.CreateEditor()
   const drafts = new Map<string, string>()
   let activeDraft = ""
-  /** Drafts, comments and merges with a change on its way to GitHub. */
+  /** Drafts, comments, merges and status changes on their way to GitHub. */
   const posting = new Set<string>()
 
   async function call<T>(directory: string, method: string, input: object): Promise<Load<T>> {
@@ -532,26 +544,68 @@ export default plugin.defineWindow((ctx) => {
     })
   }
 
-  function mergeKey(directory: string, number: number): string {
-    return `${directory}#${number}/merge`
+  function actionKey(directory: string, number: number, action: PullRequestAction): string {
+    return `${directory}#${number}/${action}`
+  }
+
+  /** The merge or status change of a pull request that is on its way to GitHub. Only one runs at a time. */
+  function runningAction(directory: string, number: number): PullRequestAction | undefined {
+    return (["merge", ...STATUS_ACTIONS] as const).find((action) => posting.has(actionKey(directory, number, action)))
   }
 
   function mergeMethod(state: DirectoryState, repo: RepoInfo): MergeMethod | undefined {
     return state.mergeMethod && repo.mergeMethods.includes(state.mergeMethod) ? state.mergeMethod : repo.mergeMethods[0]
   }
 
-  async function chooseMergeMethod(state: DirectoryState, repo: RepoInfo) {
-    const current = mergeMethod(state, repo)
+  /** Picking a merge method only changes the button. Picking a status change runs it. */
+  async function openActionMenu(
+    directory: string,
+    state: DirectoryState,
+    pr: PullRequestDetail,
+    { methods, statuses }: ActionChoices,
+    current?: MergeMethod,
+  ) {
     const picked = await Menu.OpenAsync({
-      anchorKey: MERGE_MENU,
+      anchorKey: ACTION_MENU,
       align: "end",
-      label: "Merge method",
-      items: repo.mergeMethods.map((method) => ({ id: method, title: MERGE_LABELS[method], checked: method === current })),
+      label: "More actions",
+      items: [
+        ...methods.map((method) => ({ id: method, title: MERGE_LABELS[method], checked: method === current })),
+        ...(methods.length && statuses.length ? [{ kind: "separator" } as const] : []),
+        ...statuses.map((action) => ({ id: action, title: STATUS_LABELS[action], danger: action === "close" })),
+      ],
     })
-    const method = repo.mergeMethods.find((method) => method === picked)
+    const status = statuses.find((action) => action === picked)
+    if (status) return changeStatus(directory, state, pr, status)
+    const method = methods.find((method) => method === picked)
     if (!method) return
     state.mergeMethod = method
     changed.Fire()
+  }
+
+  async function changeStatus(directory: string, state: DirectoryState, pr: PullRequestDetail, action: StatusAction) {
+    const item = `pull request #${pr.number}`
+    if (action === "close") {
+      const confirmed = await Dialog.ConfirmAsync({
+        title: `Close ${item}?`,
+        body: `${pr.title}\n\nThis closes it without merging.`,
+        confirmLabel: STATUS_LABELS.close,
+        destructive: true,
+      })
+      if (!confirmed) return
+    }
+    if (runningAction(directory, pr.number)) return
+    await sendChange(directory, state, {
+      number: pr.number,
+      key: actionKey(directory, pr.number, action),
+      method: "changePullRequestStatus",
+      input: { number: pr.number, action },
+      failure: "Could not change the pull request's status",
+      onDone: (reload) => {
+        loadList(directory, state, { quiet: state.list.tag === "ready" })
+        if (reload !== "failed") Toast.Success(STATUS_DONE[action](item))
+      },
+    })
   }
 
   async function merge(directory: string, state: DirectoryState, pr: PullRequestDetail, method: MergeMethod) {
@@ -562,11 +616,10 @@ export default plugin.defineWindow((ctx) => {
       body: `${pr.title}\n\n${MERGE_LABELS[method]} into ${pr.baseRefName}.${checks}`,
       confirmLabel: MERGE_LABELS[method],
     })
-    const key = mergeKey(directory, pr.number)
-    if (!confirmed || posting.has(key)) return
+    if (!confirmed || runningAction(directory, pr.number)) return
     await sendChange(directory, state, {
       number: pr.number,
-      key,
+      key: actionKey(directory, pr.number, "merge"),
       method: "mergePullRequest",
       input: { number: pr.number, method, headSha: pr.headSha },
       failure: "Could not merge the pull request",
@@ -769,6 +822,8 @@ export default plugin.defineWindow((ctx) => {
     const { repo } = state
     const { detail } = selected
     const method = repo && mergeMethod(state, repo)
+    const choices = detail.tag === "ready" && repo ? actionChoices(detail.value, repo.mergeMethods) : undefined
+    const main = choices?.main
     return [
       backButton(view, () => {
         closeDetail(state)
@@ -785,12 +840,16 @@ export default plugin.defineWindow((ctx) => {
                 if (tab === "diff" && !selected.diff) loadDiff(directory, state, selected)
                 changed.Fire()
               },
-              merge: method && {
+              action: choices && main && {
+                main,
                 method,
-                hasMenu: repo.mergeMethods.length > 1,
-                merging: posting.has(mergeKey(directory, selected.number)),
-                onMerge: () => merge(directory, state, detail.value, method),
-                onMenu: () => chooseMergeMethod(state, repo),
+                hasMenu: choices.methods.length + choices.statuses.length > 0,
+                running: runningAction(directory, selected.number),
+                onMain: () => {
+                  if (main !== "merge") return changeStatus(directory, state, detail.value, main)
+                  if (method) return merge(directory, state, detail.value, method)
+                },
+                onMenu: () => openActionMenu(directory, state, detail.value, choices, method),
               },
               onAttach: () => attachPullRequest(repo, detail.value),
               onOpen: openUrl,

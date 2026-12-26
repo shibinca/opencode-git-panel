@@ -15,6 +15,7 @@ import type {
   PullRequestList,
   PullRequestSummary,
   RepoInfo,
+  StatusAction,
 } from "../types.js"
 import { GitPanelError, run } from "./exec.js"
 
@@ -69,6 +70,14 @@ const ISSUE_FIELDS = "number,title,state,url,author,createdAt,updatedAt,labels,b
 
 const PULL_REQUEST_FIELDS =
   "number,title,state,isDraft,url,author,headRefName,baseRefName,labels,reviewDecision,additions,deletions,changedFiles,createdAt,updatedAt,body,mergeable,mergeStateStatus,headRefOid,files,comments,reviews"
+
+// `gh pr view` can't tell what the user is allowed to do.
+const PERMISSIONS_QUERY = `
+query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) { viewerCanUpdate viewerCanClose viewerCanReopen }
+  }
+}`
 
 const REPO_FIELDS =
   "nameWithOwner,url,defaultBranchRef,isPrivate,hasIssuesEnabled,viewerPermission,viewerDefaultMergeMethod,mergeCommitAllowed,squashMergeAllowed,rebaseMergeAllowed"
@@ -222,7 +231,17 @@ export function limitDiff(diff: string): PullRequestDiff {
   return { patch: kept.join(""), omittedFiles: files.length - kept.length }
 }
 
-export function parsePullRequest(json: string, inlineJson: string, checksJson: string): PullRequestDetail {
+/** GitHub's own checks also cover authors without write access, and a branch that was deleted. */
+function statusActions(pr: any, permissions: any): StatusAction[] {
+  if (pr.state === "CLOSED") return permissions.viewerCanReopen ? ["reopen"] : []
+  if (pr.state !== "OPEN") return []
+  const actions: StatusAction[] = []
+  if (permissions.viewerCanUpdate) actions.push(pr.isDraft ? "ready" : "draft")
+  if (permissions.viewerCanClose) actions.push("close")
+  return actions
+}
+
+export function parsePullRequest(json: string, inlineJson: string, checksJson: string, permissionsJson: string): PullRequestDetail {
   const data = JSON.parse(json)
   return {
     ...parseBase(data),
@@ -231,6 +250,7 @@ export function parsePullRequest(json: string, inlineJson: string, checksJson: s
     mergeable: data.mergeable,
     mergeState: data.mergeStateStatus,
     headSha: data.headRefOid,
+    statusActions: statusActions(data, JSON.parse(permissionsJson).data.repository.pullRequest),
     checks: summarizeChecks(JSON.parse(checksJson)),
     files: data.files.map((file: any) => ({ path: file.path, additions: file.additions, deletions: file.deletions })),
     comments: parseComments(data.comments, data.reviews, JSON.parse(inlineJson)),
@@ -399,13 +419,29 @@ export async function getPullRequest(cwd: string, number: number): Promise<PullR
   const repo = await getRepoInfo(cwd)
   const repoFlag = `${repo.host}/${repo.nameWithOwner}`
   const inlinePath = `repos/${repo.nameWithOwner}/pulls/${number}/comments?per_page=100`
-  const [json, inlineJson, checksJson] = await Promise.all([
+  const [owner, name] = repo.nameWithOwner.split("/")
+  const permissionArgs = ["-f", `owner=${owner}`, "-f", `name=${name}`, "-F", `number=${number}`, "-f", `query=${PERMISSIONS_QUERY}`]
+  const [json, inlineJson, checksJson, permissionsJson] = await Promise.all([
     run("gh", ["pr", "view", String(number), "-R", repoFlag, "--json", PULL_REQUEST_FIELDS], cwd),
     run("gh", ["api", "--hostname", repo.host, inlinePath, "--paginate"], cwd),
     // `gh pr view` also returns older runs of a check that ran again. This keeps only the latest.
     run("gh", ["pr", "checks", String(number), "-R", repoFlag, "--json", "bucket,name,workflow,link"], cwd).catch(noChecks),
+    run("gh", ["api", "graphql", "--hostname", repo.host, ...permissionArgs], cwd),
   ])
-  return parsePullRequest(json, inlineJson, checksJson)
+  return parsePullRequest(json, inlineJson, checksJson, permissionsJson)
+}
+
+const STATUS_COMMANDS: Record<StatusAction, string[]> = {
+  ready: ["ready"],
+  draft: ["ready", "--undo"],
+  close: ["close"],
+  reopen: ["reopen"],
+}
+
+export async function changePullRequestStatus(cwd: string, number: number, action: StatusAction): Promise<void> {
+  const repo = await getRepoInfo(cwd)
+  const repoFlag = `${repo.host}/${repo.nameWithOwner}`
+  await run("gh", ["pr", ...STATUS_COMMANDS[action], String(number), "-R", repoFlag], cwd)
 }
 
 /** The repository's own setting decides whether the branch is deleted afterwards. */

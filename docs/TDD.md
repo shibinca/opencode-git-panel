@@ -30,12 +30,13 @@
 7. **Comment**: Post a comment on a PR or an Issue at the end of its conversation (see §6.5).
 8. **Merge**: Merge a PR with any method the repository allows, after a confirmation (see §6.6).
 9. **Links from the chat**: Open PR and Issue links of the session's repository in the panel instead of the browser (see §6.7).
+10. **PR status**: Mark a draft as ready for review, convert a PR to a draft, close it or reopen it (see §6.6).
 
 ### 1.2 Non-Goals
 Don't add these without an agreed issue.
 - **Split diff mode**: the panel shows a **unified diff only** (`ui.diffView({ diff, mode: "unified" })`), which fits comfortably in a 420pt side panel without requiring a separate file picker or widening the panel via `isWide`.
 - Fork repo switcher (the panel uses `gh repo set-default` / `upstream`).
-- Other write operations on GitHub: replying to a line of code, submitting reviews or approvals, editing or deleting review summaries and inline comments, closing or reopening, marking a PR as draft or ready for review, creating issues, and checking out branches.
+- Other write operations on GitHub: replying to a line of code, submitting reviews or approvals, editing or deleting review summaries and inline comments, editing titles or descriptions, closing or reopening issues, creating issues, and checking out branches.
 - Merge extras: auto-merge, admin override, and editing the commit message.
 - Commenting on diff lines and sending those comments to OpenCode. Desktop's `Comments.Add` can attach a line comment to the composer, but `ui.diffView` offers no way to pick a line in a diff made with `Diff.FromPatch`. Revisit when Desktop adds that, rather than building our own diff view.
 - Cross-repository global inbox across unrelated projects.
@@ -112,7 +113,7 @@ opencode-git-panel/
 │   ├── tsconfig.json       # Extends "@opencode/plugin/gui-experimental/tsconfig.json"
 │   ├── init.ts             # Panel, command, state and server calls
 │   ├── views.ts            # UI for the header, lists, detail pages and diff
-│   └── format.ts           # Relative times, composer notes, link and merge checks
+│   └── format.ts           # Relative times, composer notes, link and merge checks, PR actions
 └── test/
     ├── format.test.ts
     └── github.test.ts      # Parsing, diff limits, search and error classification
@@ -145,6 +146,7 @@ RPC ID: **`"git-panel"`**
 | `addComment` | `{ number, body }` | `{}` | Posts a comment. PRs and Issues share one numbering and one GitHub endpoint, so one method serves both. |
 | `updateComment` | `{ id, body }` | `{}` | Replaces the text of one of the user's conversation comments. |
 | `deleteComment` | `{ id }` | `{}` | Deletes one of the user's conversation comments. |
+| `changePullRequestStatus` | `{ number, action }` | `{}` | `action` is `ready`, `draft`, `close` or `reopen`. The ones the user can use now are in `PullRequestDetail.statusActions`. |
 | `mergePullRequest` | `{ number, method, headSha }` | `{}` | `method` is `merge`, `squash` or `rebase`. Merges only if the latest commit is still `headSha`. |
 
 ### 4.3 Declared Typed RPC Errors & GUI Transport Verification
@@ -194,10 +196,12 @@ For `gh api graphql`, pass strings (owner, name, search text) with `-f`, because
 | Current branch's PR | `gh pr view --json number,title,url,state` | Runs in the folder, without `-R` or a number, so `gh` matches the branch and its owner. Closed and merged ones are dropped. A local branch with another name than the PR's can be missed. |
 | PR detail | `gh pr view <num> -R <repo> --json ...` and `gh api --hostname <host> repos/<owner>/<repo>/pulls/<num>/comments --paginate` | The second call gets inline code comments. All comments are merged, oldest first. |
 | PR checks | `gh pr checks <num> -R <repo> --json bucket,name,workflow,link` | Runs alongside PR detail. Unlike `gh pr view`, it leaves out older runs of a check that ran again. It fails when there are no checks, which counts as none. |
+| PR permissions | `gh api graphql --hostname <host> -f owner=<owner> -f name=<name> -F number=<num> -f query=...` | Runs alongside PR detail, as `gh pr view` can't return `viewerCanUpdate`, `viewerCanClose` and `viewerCanReopen`. |
 | PR diff | `gh pr diff <num> -R <repo> --color never` | **No `--patch`**, which outputs per-commit patches instead of the net diff. |
 | Issue detail | `gh issue view <num> -R <repo> --json ...` | |
 | Add comment | `gh api --method POST --hostname <host> repos/<owner>/<repo>/issues/<num>/comments -F body=@-` | The text goes through stdin, so its length and special characters are safe on Windows. |
 | Edit or delete comment | `gh api --method PATCH\|DELETE --hostname <host> repos/<owner>/<repo>/issues/comments/<id>` | Editing adds `-F body=@-`. The ID comes from the end of the comment's URL, and `viewerDidAuthor` tells whose it is. |
+| Change PR status | `gh pr ready <num> -R <repo>` (with `--undo` for a draft), `gh pr close <num> -R <repo>` or `gh pr reopen <num> -R <repo>` | Never passes `--delete-branch`. |
 | Merge PR | `gh pr merge <num> -R <repo> --merge\|--squash\|--rebase --match-head-commit <headSha>` | Never passes `--admin`, `--auto` or `--delete-branch`. The repository's own setting decides whether the branch is deleted. |
 
 Also:
@@ -251,7 +255,7 @@ Also:
 #### C. PR Detail View
 - **Back** button.
 - **Header**: `#123 Title`, state, review and conflict badges, labels, author, `head → base` and last update.
-- **Actions**: **Review in OpenCode**, the merge button (§6.6) and **Open in Browser**.
+- **Actions**: **Review in OpenCode**, the action button (§6.6) and **Open in Browser**.
 - **Tabs (`ui.tabs`)**:
   1. **Conversation**: check counts, up to 10 failed checks by name (clicking one opens its page in the browser), changed-file totals, a comment count that scrolls to the comment box, the description, all comments and the comment box, on one page as on GitHub. Inline code comments show their `path:line`.
   2. **Diff**, with the number of changed files:
@@ -278,16 +282,32 @@ Also:
 - Drafts are kept per item while the panel is open, so switching items doesn't lose or misplace them.
 - The user's own conversation comments have **Edit** and **Delete** icons. Edit opens the text in the same box with **Save** and **Cancel**, and the draft of a new comment comes back afterwards. Delete asks first, showing the start of the comment.
 
-### 6.6 Merging
-- **Placement**: between **Review in OpenCode** and **Open in Browser**, shown only for open PRs when the user has write access (`WRITE`, `MAINTAIN` or `ADMIN`).
+### 6.6 Merging & PR Status
+One button between **Review in OpenCode** and **Open in Browser** merges the PR or changes its status. A small arrow opens a menu with the other actions:
+
+| PR status | Main button | Menu |
+| --- | --- | --- |
+| Ready for review | The merge button | Merge methods, then **Convert to draft** and **Close PR** below a separator |
+| Ready for review, but the user can't merge | **Convert to draft** | **Close PR** |
+| Draft | **Ready for review** | **Close PR** |
+| Closed | **Reopen PR** | None |
+| Merged | None | None |
+
+**Changing the status**
+- **Who can**: only actions GitHub allows the user are shown, which includes authors without write access. GitHub also doesn't allow reopening a PR whose branch was deleted. If the first action isn't allowed, the next one takes its place.
+- **Look**: the blue outline of the current branch's shortcut (`text-interactive`), so it is noticeable but isn't mistaken for merging.
+- **Confirmation**: only closing asks first.
+- **Afterwards**: the PR and the list reload. Only one merge or status change per PR runs at a time.
+
+**Merging**
+- **Who can**: users with write access (`WRITE`, `MAINTAIN` or `ADMIN`).
 - **Look**: a soft green tint from the theme (`status-success-bg` fill with `status-success` text), the size of the buttons beside it, so it is noticeable but calm in light and dark themes. Never a hard-coded colour.
-- **Method**: the button shows the method, and a small arrow opens a menu with the allowed ones: **Merge PR** (a merge commit), **Squash & Merge**, **Rebase & Merge**. The user's GitHub default for the repository is preselected.
+- **Method**: the button shows the method. If the repository allows more than one, the menu lists them: **Merge PR** (a merge commit), **Squash & Merge**, **Rebase & Merge**. The user's GitHub default for the repository is preselected. Picking one only changes the button.
 - **Confirmation**: every merge asks first, showing the PR, the method and the target branch.
-- **When it can't merge**: the button is disabled, and a line below the buttons says why.
+- **When it can't merge**: the merge part of the button is disabled, and a line below the buttons says why. The menu still works.
 
   | PR state | Shown as |
   | --- | --- |
-  | Draft | "This is a draft" |
   | `CONFLICTING` | "Has conflicts" |
   | `BEHIND` | "Branch is out of date" |
   | `BLOCKED` | "Blocked by required reviews or checks" |
@@ -312,7 +332,7 @@ Also:
 
 ## 7. Security, Performance & Edge Cases
 
-- **Writes are always deliberate**: comments and merges only follow a click by the user, and merges and deletions also need a confirmation. A write that fails or times out is never retried automatically, because it may have reached GitHub.
+- **Writes are always deliberate**: comments, merges and status changes only follow a click by the user, and merging, closing and deleting also need a confirmation. A write that fails or times out is never retried automatically, because it may have reached GitHub.
 - **No shell injection**: Always call `execFile("gh", [...])` and `execFile("git", [...])` with argument arrays.
 - **Diff limits**: Desktop's `Diff.FromPatch()` throws above 64 files, 10,000 lines in one file, or 2 MiB. The server drops whole files that would exceed these limits (with a 1.5 MB total) and returns `omittedFiles`, so the patch always stays valid. GitHub itself refuses diffs above 300 files, which the panel shows as an error.
 - **Bounded composer notes**: Cap attached note payloads at ~12 KiB (up to 10 failed checks + body + up to 10 recent comments + changed file list). Failed checks come before the body, so a long one can't cut them off.
