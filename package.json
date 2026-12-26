@@ -1,6 +1,6 @@
 {
   "name": "opencode-git-panel",
-  "version": "0.2.0",
+  "version": "0.0.0-test",
   "description": "OpenCode Desktop side panel for GitHub pull requests, issues, comments, diffs and merging.",
   "author": "shibinca (https://github.com/shibinca)",
   "repository": {
