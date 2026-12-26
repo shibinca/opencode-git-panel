@@ -44,6 +44,15 @@ export function isBranchOf(pr: BranchPullRequest, repo: RepoInfo): boolean {
   return pr.branch === repo.currentBranch && link !== undefined && isInRepo(link, repo)
 }
 
+/** Whether a folder is `root` or inside it. Git and Desktop can write Windows paths differently. */
+export function isInFolder(folder: string, root: string): boolean {
+  const normalize = (path: string) => {
+    const slashes = `${path.replaceAll("\\", "/").replace(/\/+$/, "")}/`
+    return /^([a-z]:|\/\/)/i.test(slashes) ? slashes.toLowerCase() : slashes
+  }
+  return normalize(folder).startsWith(normalize(root))
+}
+
 export function relativeTime(iso: string, now: number): string {
   const minutes = Math.floor((now - Date.parse(iso)) / 60_000)
   if (minutes < 1) return "just now"

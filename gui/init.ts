@@ -1,7 +1,9 @@
 import plugin from "@opencode/plugin"
 import ui from "@opencode/ui"
 import type {
+  BranchList,
   BranchPullRequest,
+  BranchStatus,
   IssueDetail,
   IssueFilter,
   IssueList,
@@ -14,9 +16,10 @@ import type {
   StatusAction,
 } from "../src/types"
 import type { ActionChoices, DetailTab, ItemLink, PullRequestAction, Section } from "./format"
-import { actionChoices, excerpt, isBranchOf, isInRepo, issueNote, isWebUrl, parseItemUrl, pullRequestNote } from "./format"
+import { actionChoices, excerpt, isBranchOf, isInFolder, isInRepo, issueNote, isWebUrl, parseItemUrl, pullRequestNote } from "./format"
 import {
   ACTION_MENU,
+  BRANCH_MENU,
   ISSUE_FILTERS,
   MERGE_LABELS,
   PULL_REQUEST_FILTERS,
@@ -69,6 +72,10 @@ type DirectoryState = {
   branchPullRequest?: BranchPullRequest
   /** The latest lookup of it. An older one drops its result. */
   branchLoad?: object
+  /** How the current branch compares with its remote branch. */
+  branchStatus?: BranchStatus
+  /** The latest fetch of it. An older one drops its result. */
+  statusLoad?: object
   /** The open pull request. Without one, the panel shows the list. */
   selected?: Selected
   /** The merge method the user picked. Without one, their GitHub default is used. */
@@ -96,6 +103,8 @@ const STALE_MS = 30_000
 
 // The server allows 25 seconds per command and runs up to three in a row.
 const RPC_TIMEOUT_SECONDS = 90
+
+const MAX_BLOCKING_FILES = 10
 
 const STATUS_ACTIONS: StatusAction[] = ["ready", "draft", "close", "reopen"]
 
@@ -145,6 +154,8 @@ export default plugin.defineWindow((ctx) => {
   let activeDraft = ""
   /** Drafts, comments, merges and status changes on their way to GitHub. */
   const posting = new Set<string>()
+  /** Folders where the branches are being read, switched or pulled. */
+  const switching = new Set<string>()
 
   async function call<T>(directory: string, method: string, input: object): Promise<Load<T>> {
     const send = () =>
@@ -171,6 +182,18 @@ export default plugin.defineWindow((ctx) => {
       const result = await call<{ pullRequest?: BranchPullRequest }>(directory, "getBranchPullRequest", {})
       if (state.branchLoad !== load) return
       state.branchPullRequest = result.tag === "ready" ? result.value.pullRequest : undefined
+      changed.Fire()
+    })
+  }
+
+  /** Fetches, to see if there are commits to pull. When that fails there is just no button. */
+  function loadBranchStatus(directory: string, state: DirectoryState) {
+    const load = {}
+    state.statusLoad = load
+    task.spawn(async () => {
+      const result = await call<BranchStatus>(directory, "fetchBranch", {})
+      if (state.statusLoad !== load) return
+      state.branchStatus = result.tag === "ready" ? result.value : undefined
       changed.Fire()
     })
   }
@@ -349,6 +372,7 @@ export default plugin.defineWindow((ctx) => {
       issueSearch: "",
     }
     states.set(directory, state)
+    loadBranchStatus(directory, state)
     if (list) loadBranchPullRequest(directory, state)
     else loadList(directory, state)
     return state
@@ -420,13 +444,105 @@ export default plugin.defineWindow((ctx) => {
       Toast.Error("Could not attach the note", "Open a session with a composer first.")
       return
     }
+    suggestPrompt(prompt)
+  }
+
+  /** Adds a prompt to an empty composer or below our own lines, never to what the user wrote. Returns whether it is there. */
+  function suggestPrompt(prompt: string): boolean {
     const lines = Composer.Text().split("\n").map((line) => line.trim()).filter(Boolean)
-    // Only add to an empty composer or below our own lines, never to what the user wrote.
-    if (lines.every((line) => suggestedPrompts.has(line)) && !lines.includes(prompt)) {
+    const canAdd = lines.every((line) => suggestedPrompts.has(line))
+    if (canAdd && !lines.includes(prompt)) {
       Composer.SetText([...lines, prompt].join("\n"))
       suggestedPrompts.add(prompt)
     }
     Composer.Focus()
+    return canAdd
+  }
+
+  /** Shows the folder as busy while a branch command runs. */
+  async function branchCall<T>(directory: string, method: string, input: object): Promise<Load<T>> {
+    switching.add(directory)
+    changed.Fire()
+    const result = await call<T>(directory, method, input)
+    switching.delete(directory)
+    changed.Fire()
+    return result
+  }
+
+  async function chooseBranch(directory: string, state: DirectoryState) {
+    if (switching.has(directory)) return
+    const list = await branchCall<BranchList>(directory, "listBranches", {})
+    if (list.tag === "error") Toast.Error("Could not list the branches", list.message)
+    if (list.tag !== "ready") return
+    const { root, branches, current, hasMore } = list.value
+    const picked = await Menu.OpenAsync({
+      anchorKey: BRANCH_MENU,
+      align: "end",
+      label: "Switch branch",
+      items: [
+        ...branches.map((branch) => ({ id: branch, title: branch, checked: branch === current })),
+        ...(hasMore ? [{ title: `Only ${branches.length} branches are shown`, enabled: false }] : []),
+      ],
+    })
+    if (picked && picked !== current && branches.includes(picked)) await switchBranch(directory, state, root, picked)
+  }
+
+  /** Whether an agent works in this folder, as its files would change underneath it. Says so if there is one. */
+  function isAgentActive(directory: string, root: string, failure: string): boolean {
+    const active = Sessions.List().find(
+      (session) =>
+        (session.busy || session.status === "waiting-permission" || session.status === "waiting-question") &&
+        (session.directory === directory || isInFolder(session.directory, root)),
+    )
+    if (active) Toast.Error(failure, `“${active.title}” is still working or waiting for an answer in this repository.`)
+    return active !== undefined
+  }
+
+  async function switchBranch(directory: string, state: DirectoryState, root: string, branch: string) {
+    if (isAgentActive(directory, root, "Can't switch branches now")) return
+    const result = await branchCall<{ blockedBy: string[] }>(directory, "switchBranch", { branch })
+    if (result.tag === "error") Toast.Error(`Could not switch to ${branch}`, result.message)
+    if (result.tag !== "ready") return
+    const { blockedBy } = result.value
+    if (blockedBy.length)
+      return offerHelp(`Can't switch to ${branch} yet`, blockedBy, `Commit or stash my changes so I can switch to \`${branch}\`.`)
+    loadBranchStatus(directory, state)
+    if (state.repo) state.repo = { ...state.repo, currentBranch: branch }
+    // Also replaces a load that may have read the old branch.
+    loadList(directory, state, { quiet: state.list.tag === "ready" })
+    if (state.issuesLoad?.pending) loadIssues(directory, state, { quiet: state.issues?.tag === "ready" })
+  }
+
+  async function pullBranch(directory: string, state: DirectoryState) {
+    const { branchStatus } = state
+    if (!branchStatus?.branch || switching.has(directory)) return
+    const { root, branch, behind } = branchStatus
+    if (isAgentActive(directory, root, "Can't pull now")) return
+    const result = await branchCall<{ blockedBy: string[] }>(directory, "pullBranch", { branch })
+    if (result.tag === "error") Toast.Error(`Could not pull ${branch}`, result.message)
+    if (result.tag !== "ready") return
+    const { blockedBy } = result.value
+    if (blockedBy.length) return offerHelp(`Can't pull ${branch} yet`, blockedBy, `Commit or stash my changes so I can pull \`${branch}\`.`)
+    state.branchStatus = undefined
+    // Also replaces a fetch that may have read the old commits.
+    loadBranchStatus(directory, state)
+    changed.Fire()
+    Toast.Success(`Pulled ${behind} new ${behind === 1 ? "commit" : "commits"} into ${branch}`)
+  }
+
+  /** Says which changes are in the way. OpenCode can help, but the user edits and sends the prompt. */
+  async function offerHelp(title: string, files: string[], prompt: string) {
+    const hidden = files.length - MAX_BLOCKING_FILES
+    const names = [...files.slice(0, MAX_BLOCKING_FILES), ...(hidden > 0 ? [`and ${hidden} more`] : [])]
+    const confirmed = await Dialog.ConfirmAsync({
+      title,
+      body: `These files have changes that would be overwritten:\n\n${names.join("\n")}\n\nCommit or stash them first.`,
+      confirmLabel: "Ask OpenCode",
+    })
+    if (!confirmed) return
+    if (!Composer.Active()) Toast.Error("Could not add the prompt", "Open a session with a composer first.")
+    else if (!suggestPrompt(prompt))
+      Toast.Info("The composer already has text", "Send or clear it, then try again.")
   }
 
   function attachPullRequest(repo: RepoInfo, pr: PullRequestDetail) {
@@ -875,6 +991,7 @@ export default plugin.defineWindow((ctx) => {
 
   /** Always reloads the list too, as that also looks up the repository again. Behind an open item it does so quietly. */
   function refresh(directory: string, state: DirectoryState) {
+    loadBranchStatus(directory, state)
     const { selectedIssue, selected } = state
     const hasItem = Boolean(selectedIssue ?? selected)
     if (selectedIssue) loadIssue(directory, state, selectedIssue.number)
@@ -946,7 +1063,11 @@ export default plugin.defineWindow((ctx) => {
         ui.col({ w: "full", h: "full", fill: "bg-base" }, [
           header(view, {
             repo: state.repo,
+            status: state.branchStatus,
             loading: isLoading(state),
+            switching: switching.has(directory),
+            onBranch: () => chooseBranch(directory, state),
+            onPull: () => pullBranch(directory, state),
             onRefresh: () => refresh(directory, state),
             onOpen: openUrl,
           }),
