@@ -47,7 +47,8 @@ export function run(command: "git" | "gh", args: string[], cwd: string, stdin?: 
         maxBuffer: 20 * 1024 * 1024,
         windowsHide: true,
         // English messages, so classifyError can match them.
-        env: { ...process.env, LC_ALL: "C", GH_PROMPT_DISABLED: "1" },
+        // Nobody can answer a prompt here, so fail instead of waiting for a password.
+        env: { ...process.env, LC_ALL: "C", GH_PROMPT_DISABLED: "1", GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never" },
       },
       (error, stdout, stderr) => {
         if (!error) return resolve(stdout)

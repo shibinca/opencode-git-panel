@@ -132,6 +132,18 @@ export interface BranchList {
   hasMore: boolean
 }
 
+/** How the checked-out branch compares with its remote branch. Both counts are 0 when it has none. */
+export interface BranchStatus {
+  /** The top folder of the working tree. */
+  root: string
+  /** Missing on a detached HEAD. */
+  branch?: string
+  /** Local commits that aren't on the remote branch. */
+  ahead: number
+  /** Commits on the remote branch that aren't here yet. */
+  behind: number
+}
+
 export type IssueFilter = "open" | "closed" | "all"
 
 interface IssueBase {

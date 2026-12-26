@@ -31,7 +31,7 @@
 8. **Merge**: Merge a PR with any method the repository allows, after a confirmation (see §6.6).
 9. **Links from the chat**: Open PR and Issue links of the session's repository in the panel instead of the browser (see §6.7).
 10. **PR status**: Mark a draft as ready for review, convert a PR to a draft, close it or reopen it (see §6.6).
-11. **Switch branches**: Switch the session's folder to another local branch, without ever discarding changes (see §6.8).
+11. **Switch branches**: Switch the session's folder to another local branch, without ever discarding changes, and pull its new commits (see §6.8).
 
 ### 1.2 Non-Goals
 Don't add these without an agreed issue.
@@ -109,7 +109,7 @@ opencode-git-panel/
 │   ├── types.ts            # Forge-neutral domain types
 │   └── providers/
 │       ├── exec.ts         # Runs `gh` and `git`, and classifies their errors
-│       ├── git.ts          # Listing and switching local branches
+│       ├── git.ts          # Listing, switching, fetching and pulling branches
 │       └── github.ts       # GitHub functions backed by `gh`
 ├── gui/
 │   ├── plugin.toml         # Desktop GUI manifest (id = "git-panel", contract = "1.22")
@@ -119,7 +119,7 @@ opencode-git-panel/
 │   └── format.ts           # Relative times, composer notes, link and merge checks, PR actions
 └── test/
     ├── format.test.ts
-    ├── git.test.ts         # Listing and switching branches, in a temporary repository
+    ├── git.test.ts         # The same, in temporary repositories
     └── github.test.ts      # Parsing, diff limits, search and error classification
 ```
 
@@ -144,6 +144,8 @@ RPC ID: **`"git-panel"`**
 | `listPullRequests` | `{ state, search?, force? }` | `PullRequestList` (`repo`, `items`, `hasMore`) | `state` is `open`, `closed`, `merged` or `all`. Returns up to 20, newest first, because load time grows with the number fetched. `force` looks the repository up again. |
 | `listBranches` | `{}` | `BranchList` (`root`, `branches`, `current?`, `hasMore`) | Up to 20 local branches: the current one, then those with the newest commits. `root` is the top folder of the working tree. |
 | `switchBranch` | `{ branch }` | `{ blockedBy }` | `blockedBy` holds the files whose changes Git would have to overwrite. When there are any, nothing was changed. |
+| `fetchBranch` | `{}` | `BranchStatus` (`root`, `branch?`, `ahead`, `behind`) | Fetches, then compares the current branch with its remote branch. If the fetch fails, it compares with the last one. |
+| `pullBranch` | `{ branch }` | `{ blockedBy }` | Fast-forwards to the commits fetched last, if `branch` is still checked out. `blockedBy` is as in `switchBranch`. |
 | `getBranchPullRequest` | `{}` | `{ pullRequest? }` | The current branch's open pull request (`branch`, `number`, `title`, `url`). Empty when there is none, or on a detached HEAD. |
 | `getPullRequest` | `{ number }` | `{ detail: PullRequestDetail }` | Description, check counts, failed checks, changed files and all comments. |
 | `getPullRequestDiff` | `{ number }` | `{ patch, omittedFiles }` | Net unified diff, without the files Desktop can't show (see §7). |
@@ -221,7 +223,7 @@ Also:
 ### 5.5 Caching & Timeouts
 - Only the repo lookup is cached (5 minutes), because every call needs it and it takes longer than loading a list. **Refresh** skips the cache.
 - The GUI keeps loaded lists in memory. Coming back to a list older than 30 seconds, or after changing something on GitHub, reloads it while the old one stays on screen.
-- Each command has a 25-second timeout, and each RPC call 90 seconds, as one call can run several commands in a row. `git switch` has 80 seconds, as stopping it halfway could leave files of both branches.
+- Each command has a 25-second timeout, and each RPC call 90 seconds, as one call can run several commands in a row. Switching and pulling have 80 seconds, as stopping them halfway could leave files of both versions.
 - A response that arrives after a newer request, or after the user moved on, is dropped.
 
 ---
@@ -244,6 +246,7 @@ Also:
 
 #### A. Header Bar
 - Repository name, and the current branch as a button that opens the list of branches (§6.8)
+- **Pull** button, only when the branch is behind (§6.8)
 - **Refresh** button, which becomes a spinner while anything loads
 - **Open repository in browser** button
 
@@ -334,20 +337,29 @@ One button between **Review in OpenCode** and **Open in Browser** merges the PR 
 - **An issue link with a PR's number** opens the PR, as on GitHub.
 - **What Desktop passes on**: only the `href`, so the session comes from `Sessions.Routed()`, and clicks with Shift, Ctrl or Alt also open the panel. It never offers middle-clicks to plugins, so they open the browser. It also offers links in Markdown files shown in its file viewer.
 
-### 6.8 Switching Branches
+### 6.8 Switching & Pulling Branches
 - **Menu**: the branch button in the header lists the local branches from `listBranches`, read each time it opens. On a detached HEAD the button says "No branch" and still works.
 - **Switching**: `git switch --no-guess --no-overwrite-ignore <branch>` in `src/providers/git.ts`. The second flag matters: by default, Git replaces ignored files such as `.env` without a word if the other branch tracks them. Never `--force`, `--discard-changes` or `--merge`, and the panel never stashes.
 - **Uncommitted changes**: Git keeps them if they don't clash with the other branch. Otherwise it refuses, and a dialog names the files (up to 10).
 - **Ask OpenCode**: a button in that dialog adds a prompt to commit or stash the changes. As with notes (§6.4), it is never sent, and never replaces text the user typed.
-- **Working sessions**: switching is blocked while a session in the same working tree is busy or waiting for an answer, as its files would change. `Sessions.List()` gives the sessions, matched by folder with `isInFolder`. Terminals and other tools can't be detected.
+- **Working sessions**: switching and pulling are blocked while a session in the same working tree is busy or waiting for an answer, as its files would change. `Sessions.List()` gives the sessions, matched by folder with `isInFolder`. Terminals and other tools can't be detected.
 - **Other refusals**, such as a branch open in another worktree or an unfinished merge, show Git's own message.
 - **Afterwards**: the branch name changes and the list reloads quietly, with the shortcut to the branch's PR. An open item stays open.
+- **New commits**: opening the panel, **Refresh** and switching run `git fetch` in the background, which changes no files. Git and its credential manager may not ask for a password (`GIT_TERMINAL_PROMPT`, `GCM_INTERACTIVE`), so the fetch fails quietly instead.
+
+  | Branch | Shown after the branch button |
+  | --- | --- |
+  | Up to date, or without a remote branch | Nothing |
+  | Behind | **Pull 3** |
+  | Behind, with local commits too | A "Diverged" badge, as pulling would need a merge |
+
+- **Pulling**: `git merge --ff-only --no-autostash --no-overwrite-ignore @{upstream}`, so it uses the commits already fetched and never creates a merge. Changes in the way are handled as when switching.
 
 ---
 
 ## 7. Security, Performance & Edge Cases
 
-- **Writes are always deliberate**: comments, merges, status changes and switching branches only follow a click by the user, and merging, closing and deleting also need a confirmation. A write that fails or times out is never retried automatically, because it may have reached GitHub.
+- **Writes are always deliberate**: comments, merges, status changes, switching branches and pulling only follow a click by the user, and merging, closing and deleting also need a confirmation. A write that fails or times out is never retried automatically, because it may have reached GitHub.
 - **No shell injection**: Always call `execFile("gh", [...])` and `execFile("git", [...])` with argument arrays.
 - **Diff limits**: Desktop's `Diff.FromPatch()` throws above 64 files, 10,000 lines in one file, or 2 MiB. The server drops whole files that would exceed these limits (with a 1.5 MB total) and returns `omittedFiles`, so the patch always stays valid. GitHub itself refuses diffs above 300 files, which the panel shows as an error.
 - **Bounded composer notes**: Cap attached note payloads at ~12 KiB (up to 10 failed checks + body + up to 10 recent comments + changed file list). Failed checks come before the body, so a long one can't cut them off.

@@ -1,6 +1,6 @@
 import { Plugin } from "@opencode/plugin"
 import { GitPanelError } from "./providers/exec.js"
-import { listBranches, switchBranch } from "./providers/git.js"
+import { fetchBranch, listBranches, pullBranch, switchBranch } from "./providers/git.js"
 import {
   addComment,
   changePullRequestStatus,
@@ -45,6 +45,11 @@ export default Plugin.define({
       switchBranch: (input, context) => {
         const { branch } = input as { branch: string }
         return respond(context, async () => ({ blockedBy: await switchBranch(cwd, branch) }))
+      },
+      fetchBranch: (_input, context) => respond(context, () => fetchBranch(cwd)),
+      pullBranch: (input, context) => {
+        const { branch } = input as { branch: string }
+        return respond(context, async () => ({ blockedBy: await pullBranch(cwd, branch) }))
       },
       getBranchPullRequest: (_input, context) =>
         respond(context, async () => {

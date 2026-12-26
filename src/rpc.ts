@@ -77,6 +77,36 @@ export const GitPanelRpc = Rpc.define({
       },
       errors,
     },
+    /** Fetches from the remote, which changes no files, and returns `BranchStatus`. */
+    fetchBranch: {
+      input: noData,
+      output: {
+        type: "object",
+        properties: {
+          root: { type: "string" },
+          branch: { type: "string" },
+          ahead: { type: "integer" },
+          behind: { type: "integer" },
+        },
+        required: ["root", "ahead", "behind"],
+      },
+      errors,
+    },
+    /** Moves `branch` to the commits fetched last, if it is still checked out. Returns the same as `switchBranch`. */
+    pullBranch: {
+      input: {
+        type: "object",
+        properties: { branch: { type: "string", minLength: 1 } },
+        required: ["branch"],
+        additionalProperties: false,
+      },
+      output: {
+        type: "object",
+        properties: { blockedBy: { type: "array" } },
+        required: ["blockedBy"],
+      },
+      errors,
+    },
     /** Returns `{ pullRequest?: BranchPullRequest }`, empty when the current branch has no open pull request. */
     getBranchPullRequest: {
       input: noData,
