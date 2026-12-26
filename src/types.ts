@@ -1,5 +1,8 @@
 export type MergeMethod = "merge" | "squash" | "rebase"
 
+/** A change to a pull request's status. "draft" converts it back to a draft. */
+export type StatusAction = "ready" | "draft" | "close" | "reopen"
+
 export interface RepoInfo {
   host: string
   nameWithOwner: string
@@ -86,6 +89,8 @@ export interface PullRequestDetail extends PullRequestBase {
   mergeState: string
   /** The latest commit. A merge only goes through if this is still the latest. */
   headSha: string
+  /** The status changes the user can make now, the main one first. */
+  statusActions: StatusAction[]
   checks: CheckSummary
   /** `gh` may return fewer files than `changedFiles`. */
   files: ChangedFile[]

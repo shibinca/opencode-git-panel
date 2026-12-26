@@ -12,8 +12,9 @@ import type {
   PullRequestFilter,
   PullRequestSummary,
   RepoInfo,
+  StatusAction,
 } from "../src/types"
-import type { DetailTab, Section } from "./format"
+import type { DetailTab, PullRequestAction, Section } from "./format"
 import { MAX_FAILED_CHECKS, commentContext, isWebUrl, mergeBlocker, relativeTime } from "./format"
 
 const MAX_ROW_LABELS = 3
@@ -39,8 +40,15 @@ export const MERGE_LABELS: Record<MergeMethod, string> = {
   rebase: "Rebase & Merge",
 }
 
-/** The key of the arrow that opens the merge method menu. */
-export const MERGE_MENU = "merge-menu"
+export const STATUS_LABELS: Record<StatusAction, string> = {
+  ready: "Ready for review",
+  draft: "Convert to draft",
+  close: "Close PR",
+  reopen: "Reopen PR",
+}
+
+/** The key of the arrow that opens the menu of the action button. */
+export const ACTION_MENU = "action-menu"
 
 export function message(text: string): UiNode {
   return ui.text(text, { w: "full", px: 16, py: 12, color: "text-weak", wrap: true, selectable: true })
@@ -286,7 +294,7 @@ type HeaderProps = {
 function detailHeader(
   view: View,
   item: { number: number; title: string; url: string; labels: string[] },
-  content: { badges: (UiNode | null)[]; info: string; mergeButton?: UiNode | null; note?: string; sendLabel: string; tabs?: UiNode },
+  content: { badges: (UiNode | null)[]; info: string; actionButton?: UiNode | null; note?: string; sendLabel: string; tabs?: UiNode },
   props: HeaderProps,
 ): UiNode {
   return ui.col({ w: "full", px: 16, pb: 8, gap: 10 }, [
@@ -298,7 +306,7 @@ function detailHeader(
     ui.text(content.info, { w: "full", size: 12, color: "text-weak", wrap: true }),
     ui.row({ w: "full", gap: 8, wrap: true, align: "center" }, [
       ui.button({ text: content.sendLabel, variant: "outline", size: "small", onPress: view.Handler(props.onAttach) }),
-      content.mergeButton ?? null,
+      content.actionButton ?? null,
       ui.button({
         text: "Open in Browser",
         icon: "square-arrow-top-right",
@@ -312,40 +320,50 @@ function detailHeader(
   ])
 }
 
-type MergeProps = {
-  method: MergeMethod
-  /** Whether there are other methods to choose from. */
+type ActionProps = {
+  main: PullRequestAction
+  /** The merge method the button uses. Missing when the user can't merge in this repository. */
+  method?: MergeMethod
   hasMenu: boolean
-  merging: boolean
-  onMerge: () => void
+  /** The action on its way to GitHub. */
+  running?: PullRequestAction
+  onMain: () => void
   onMenu: () => void
 }
 
-/** A button in the theme's soft green, the height of a small `ui.button`, with an arrow for the merge method. */
-function mergeButton(view: View, pr: PullRequestDetail, props: MergeProps): UiNode {
-  const { method, merging } = props
-  if (merging || mergeBlocker(pr))
-    return ui.button({ text: MERGE_LABELS[method], icon: "branch", size: "small", disabled: !merging, loading: merging })
-  const button = { align: "center", justify: "center", hover: "surface-hover", role: "button", focusable: true } as const
-  return ui.row({ h: 24, shrink: false, align: "stretch", radius: 6, clip: 6, fill: "status-success-bg", border: "status-success" }, [
-    ui.row({ ...button, px: 10, gap: 6, label: MERGE_LABELS[method], onPress: view.Handler(props.onMerge) }, [
-      ui.icon("branch", { size: 14, color: "status-success" }),
-      ui.text(MERGE_LABELS[method], { weight: "medium", color: "status-success" }),
+/** A button the height of a small `ui.button`, with an arrow for other actions. Only merging has the theme's soft green. */
+function actionButton(view: View, props: ActionProps & { blocked: boolean }): UiNode {
+  const { main, method, hasMenu, running, blocked } = props
+  const label = (action: PullRequestAction) => (action === "merge" ? (method ? MERGE_LABELS[method] : "") : STATUS_LABELS[action])
+  if (running) return ui.button({ text: label(running), icon: running === "merge" ? "branch" : undefined, size: "small", loading: true })
+  const isGreen = main === "merge" && !blocked
+  const color = isGreen ? "status-success" : "text-base"
+  const border = isGreen ? "status-success" : "border-base"
+  const part = { align: "center", justify: "center", role: "button" } as const
+  const press = blocked
+    ? ({ disabled: true, opacity: 0.5 } as const)
+    : ({ hover: "surface-hover", focusable: true, onPress: view.Handler(props.onMain) } as const)
+  return ui.row({ h: 24, shrink: false, align: "stretch", radius: 6, clip: 6, fill: isGreen ? "status-success-bg" : undefined, border }, [
+    ui.row({ ...part, ...press, px: 10, gap: 6, label: label(main) }, [
+      main === "merge" ? ui.icon("branch", { size: 14, color }) : null,
+      ui.text(label(main), { weight: "medium", color }),
     ]),
-    props.hasMenu ? ui.box({ w: 1, fill: "status-success", opacity: 0.4 }) : null,
-    props.hasMenu
+    hasMenu ? ui.box({ w: 1, fill: border, opacity: isGreen ? 0.4 : 1 }) : null,
+    hasMenu
       ? ui.row(
           {
-            ...button,
-            key: MERGE_MENU,
+            ...part,
+            key: ACTION_MENU,
             w: 24,
             shrink: false,
-            label: "Choose merge method",
-            help: "Choose merge method",
+            hover: "surface-hover",
+            focusable: true,
+            label: "More actions",
+            help: "More actions",
             menuTrigger: true,
             onPress: view.Handler(props.onMenu),
           },
-          [ui.icon("chevron-down", { size: 14, color: "status-success" })],
+          [ui.icon("chevron-down", { size: 14, color })],
         )
       : null,
   ])
@@ -355,14 +373,14 @@ export function pullRequestHeader(
   view: View,
   pr: PullRequestDetail,
   props: HeaderProps & {
-    /** Missing when the user can't merge in this repository. */
-    merge?: MergeProps
+    /** Missing when the user can't change this pull request. */
+    action?: ActionProps
     tab: DetailTab
     onTab: (tab: DetailTab) => void
   },
 ): UiNode {
-  const merge = pr.state === "OPEN" ? props.merge : undefined
-  const blocker = merge && mergeBlocker(pr)
+  const { action } = props
+  const blocker = action?.main === "merge" ? mergeBlocker(pr) : undefined
   return detailHeader(
     view,
     pr,
@@ -373,7 +391,7 @@ export function pullRequestHeader(
         pr.mergeable === "CONFLICTING" ? ui.badge({ text: "Conflicts", variant: "danger" }) : null,
       ],
       info: `@${pr.author} · ${pr.headRefName} → ${pr.baseRefName} · updated ${relativeTime(pr.updatedAt, Date.now())}`,
-      mergeButton: merge ? mergeButton(view, pr, merge) : null,
+      actionButton: action ? actionButton(view, { ...action, blocked: blocker !== undefined }) : null,
       note: blocker && `Can't merge: ${blocker}`,
       sendLabel: "Review in OpenCode",
       tabs: ui.tabs({

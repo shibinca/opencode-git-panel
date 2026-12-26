@@ -1,4 +1,4 @@
-import type { BranchPullRequest, Comment, IssueDetail, PullRequestDetail, RepoInfo } from "../src/types"
+import type { BranchPullRequest, Comment, IssueDetail, MergeMethod, PullRequestDetail, RepoInfo, StatusAction } from "../src/types"
 
 export type Section = "pull-requests" | "issues"
 export type DetailTab = "conversation" | "diff"
@@ -151,9 +151,20 @@ export function excerpt(text: string): string {
   return start.length < words.join(" ").length ? `${start}…` : start
 }
 
-/** Why GitHub would refuse to merge an open pull request, or nothing if it can be merged. */
+export type PullRequestAction = "merge" | StatusAction
+
+/** What the action button does, and what its menu offers. Without a `main` action there is no button. */
+export type ActionChoices = { main?: PullRequestAction; methods: MergeMethod[]; statuses: StatusAction[] }
+
+export function actionChoices(pr: PullRequestDetail, mergeMethods: MergeMethod[]): ActionChoices {
+  if (pr.state === "OPEN" && !pr.isDraft && mergeMethods.length)
+    return { main: "merge", methods: mergeMethods.length > 1 ? mergeMethods : [], statuses: pr.statusActions }
+  const [main, ...statuses] = pr.statusActions
+  return { main, methods: [], statuses }
+}
+
+/** Why GitHub would refuse to merge a pull request that is ready for review, or nothing if it can be merged. */
 export function mergeBlocker(pr: PullRequestDetail): string | undefined {
-  if (pr.isDraft) return "This is a draft"
   if (pr.mergeable === "CONFLICTING" || pr.mergeState === "DIRTY") return "Has conflicts"
   if (pr.mergeState === "BEHIND") return "Branch is out of date"
   if (pr.mergeState === "BLOCKED") return "Blocked by required reviews or checks"

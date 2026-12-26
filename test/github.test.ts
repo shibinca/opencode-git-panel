@@ -94,6 +94,27 @@ describe("pull requests", () => {
     })
   })
 
+  const permissions = (canUpdate: boolean, canClose: boolean, canReopen: boolean) =>
+    JSON.stringify({
+      data: { repository: { pullRequest: { viewerCanUpdate: canUpdate, viewerCanClose: canClose, viewerCanReopen: canReopen } } },
+    })
+
+  test("offers only the status changes that fit and are allowed", () => {
+    const actions = (pr: object, json: string) => {
+      const data = { ...base, author: null, labels: [], files: [], comments: [], reviews: [], ...pr }
+      return parsePullRequest(JSON.stringify(data), "[]", "[]", json).statusActions
+    }
+    const all = permissions(true, true, true)
+    expect(actions({}, all)).toEqual(["draft", "close"])
+    expect(actions({ isDraft: true }, all)).toEqual(["ready", "close"])
+    expect(actions({ state: "CLOSED", isDraft: true }, all)).toEqual(["reopen"])
+    expect(actions({ state: "MERGED" }, all)).toEqual([])
+    expect(actions({}, permissions(false, true, false))).toEqual(["close"])
+    expect(actions({}, permissions(false, false, false))).toEqual([])
+    // GitHub can't reopen it once its branch is deleted.
+    expect(actions({ state: "CLOSED" }, permissions(true, true, false))).toEqual([])
+  })
+
   test("parses details", () => {
     const json = JSON.stringify({
       ...base,
@@ -118,7 +139,7 @@ describe("pull requests", () => {
       { user: { login: "octocat" }, body: "Typo", created_at: "2026-01-02T00:00:00Z", path: "a.ts", line: 4 },
       { user: { login: "octocat" }, body: "Old", created_at: "2026-01-02T01:00:00Z", path: "a.ts", line: null },
     ])
-    const detail = parsePullRequest(json, inline, '[{"bucket":"pass","name":"test","workflow":"CI","link":""}]')
+    const detail = parsePullRequest(json, inline, '[{"bucket":"pass","name":"test","workflow":"CI","link":""}]', permissions(true, true, false))
     expect(detail.comments).toEqual([
       { kind: "inline", author: "octocat", body: "Typo", createdAt: "2026-01-02T00:00:00Z", path: "a.ts", line: 4 },
       { kind: "inline", author: "octocat", body: "Old", createdAt: "2026-01-02T01:00:00Z", path: "a.ts" },
