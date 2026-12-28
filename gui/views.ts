@@ -16,7 +16,7 @@ import type {
   StatusAction,
 } from "../src/types"
 import type { DetailTab, PullRequestAction, Section } from "./format"
-import { MAX_FAILED_CHECKS, commentContext, isWebUrl, mergeBlocker, relativeTime } from "./format"
+import { MAX_FAILED_CHECKS, commentContext, hasConflicts, isWebUrl, mergeBlocker, relativeTime } from "./format"
 
 const MAX_ROW_LABELS = 3
 
@@ -369,7 +369,7 @@ type HeaderProps = {
 function detailHeader(
   view: View,
   item: { number: number; title: string; url: string; labels: string[] },
-  content: { badges: (UiNode | null)[]; info: string; actionButton?: UiNode | null; note?: string; sendLabel: string; tabs?: UiNode },
+  content: { badges: (UiNode | null)[]; info: string; actionButton?: UiNode | null; note?: string; noteButton?: UiNode | null; sendLabel: string; tabs?: UiNode },
   props: HeaderProps,
 ): UiNode {
   return ui.col({ w: "full", px: 16, pb: 8, gap: 10 }, [
@@ -390,7 +390,12 @@ function detailHeader(
         onPress: view.Handler(() => props.onOpen(item.url)),
       }),
     ]),
-    content.note ? ui.text(content.note, { w: "full", size: 12, color: "text-weak", wrap: true }) : null,
+    content.note
+      ? ui.row({ w: "full", gap: 8, wrap: true, align: "center" }, [
+          ui.text(content.note, { size: 12, color: "text-weak", wrap: true }),
+          content.noteButton ?? null,
+        ])
+      : null,
     content.tabs ?? null,
   ])
 }
@@ -450,11 +455,13 @@ export function pullRequestHeader(
   props: HeaderProps & {
     /** Missing when the user can't change this pull request. */
     action?: ActionProps
+    /** Missing when OpenCode can't resolve the conflicts here, or there are none. */
+    onResolve?: () => void
     tab: DetailTab
     onTab: (tab: DetailTab) => void
   },
 ): UiNode {
-  const { action } = props
+  const { action, onResolve } = props
   const blocker = action?.main === "merge" ? mergeBlocker(pr) : undefined
   return detailHeader(
     view,
@@ -463,11 +470,13 @@ export function pullRequestHeader(
       badges: [
         stateBadge(pr),
         reviewBadge(pr.reviewDecision),
-        pr.mergeable === "CONFLICTING" ? ui.badge({ text: "Conflicts", variant: "danger" }) : null,
+        hasConflicts(pr) ? ui.badge({ text: "Conflicts", variant: "danger" }) : null,
       ],
       info: `@${pr.author} · ${pr.headRefName} → ${pr.baseRefName} · updated ${relativeTime(pr.updatedAt, Date.now())}`,
       actionButton: action ? actionButton(view, { ...action, blocked: blocker !== undefined }) : null,
-      note: blocker && `Can't merge: ${blocker}`,
+      // A draft, or a pull request the user can't merge, has no blocker but can have conflicts.
+      note: blocker ? `Can't merge: ${blocker}` : onResolve && `Has conflicts with ${pr.baseRefName}`,
+      noteButton: onResolve ? ui.button({ text: "Resolve with OpenCode", variant: "outline", size: "small", onPress: view.Handler(onResolve) }) : null,
       sendLabel: "Review in OpenCode",
       tabs: ui.tabs({
         value: props.tab,

@@ -23,6 +23,7 @@
 4. **"Send to OpenCode" workflow**:
    - Attach a PR or Issue (metadata, body, URL, failed checks, changed file list, and recent comments) directly to the active OpenCode session's composer as a structured note card (`Composer.AttachNote`) marked clearly as **untrusted quoted external content**, and focus the composer without ever auto-sending.
    - Provide one button each: *Review in OpenCode* for PRs and *Investigate in OpenCode* for Issues. It attaches the note and, if the user hasn't typed anything, adds a one-line prompt they can edit before sending. Attaching several items adds one line for each.
+   - *Resolve with OpenCode* suggests a prompt to resolve a PR's conflicts (see §6.6).
 5. **Forge-agnostic naming & clean boundary**:
    - Use neutral naming (`opencode-git-panel`, RPC ID `git-panel`) and keep the RPC contract forge-neutral so GitLab (`glab`) can be added later without renaming the plugin or rewriting the GUI.
 6. **Zero-config authentication**:
@@ -324,6 +325,9 @@ One button between **Review in OpenCode** and **Open in Browser** merges the PR 
   | `BLOCKED` | "Blocked by required reviews or checks" |
   | `UNKNOWN` | "GitHub is still checking. Refresh in a moment." |
 
+- **Resolve with OpenCode**: a button beside "Has conflicts" that adds a prompt to the composer, never sent and never replacing text the user typed. The prompt names the repository and asks for the latest base branch, as the local one can be old or belong to a fork, and asks the agent to show the result before pushing.
+  - Shown only when the PR's branch is checked out, as the agent has to work on it, and when GitHub lets the user change the PR (`statusActions`).
+  - Also shown on drafts, and to authors without write access, with "Has conflicts with <base>".
 - `UNSTABLE` (optional checks failed or still running) can still merge, but the confirmation says so.
 - **New commits**: if the branch changed since the PR was opened in the panel, GitHub refuses the merge and the panel asks the user to refresh.
 - **Afterwards**: the PR reloads, and the panel reports it as merged only when GitHub does. In a repository with a merge queue, the PR may stay open for a while.

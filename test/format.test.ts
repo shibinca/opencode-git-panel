@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { actionChoices, excerpt, isBranchOf, isInFolder, isInRepo, issueNote, isWebUrl, mergeBlocker, parseItemUrl, pullRequestNote, relativeTime } from "../gui/format"
+import { actionChoices, conflictPrompt, excerpt, isBranchOf, isInFolder, isInRepo, issueNote, isWebUrl, mergeBlocker, parseItemUrl, pullRequestNote, relativeTime } from "../gui/format"
 import type { PullRequestDetail, RepoInfo } from "../src/types"
 
 const repo: RepoInfo = {
@@ -151,6 +151,25 @@ test("actionChoices follows the status and what the user can do", () => {
   })
   expect(actionChoices({ ...pr, state: "CLOSED", statusActions: ["reopen"] }, ["squash"])).toEqual({ main: "reopen", methods: [], statuses: [] })
   expect(actionChoices({ ...pr, state: "MERGED", statusActions: [] }, ["squash"]).main).toBeUndefined()
+})
+
+test("conflictPrompt needs conflicts, the pull request's branch and someone who can change it", () => {
+  const here = { ...repo, currentBranch: "my-widgets" }
+  const checkedOut = { branch: "my-widgets", number: 7, title: pr.title, url: pr.url }
+  const conflicting = { ...pr, mergeable: "CONFLICTING", mergeState: "DIRTY" }
+  const prompt = conflictPrompt(conflicting, here, checkedOut)
+  expect(prompt).toContain("latest `main` of acme/widgets into `my-widgets`")
+  expect(prompt).toContain("#7")
+  expect(prompt).toContain("before pushing")
+  expect(conflictPrompt({ ...conflicting, isDraft: true }, here, checkedOut)).toBe(prompt)
+
+  expect(conflictPrompt(pr, here, checkedOut)).toBeUndefined()
+  expect(conflictPrompt({ ...conflicting, state: "CLOSED" }, here, checkedOut)).toBeUndefined()
+  expect(conflictPrompt({ ...conflicting, statusActions: [] }, here, checkedOut)).toBeUndefined()
+  expect(conflictPrompt(conflicting, here, undefined)).toBeUndefined()
+  expect(conflictPrompt(conflicting, here, { ...checkedOut, number: 8 })).toBeUndefined()
+  // The user switched since the branch's pull request was looked up.
+  expect(conflictPrompt(conflicting, { ...repo, currentBranch: "main" }, checkedOut)).toBeUndefined()
 })
 
 test("mergeBlocker says why a pull request can't be merged", () => {

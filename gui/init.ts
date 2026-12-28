@@ -16,7 +16,7 @@ import type {
   StatusAction,
 } from "../src/types"
 import type { ActionChoices, DetailTab, ItemLink, PullRequestAction, Section } from "./format"
-import { actionChoices, excerpt, isBranchOf, isInFolder, isInRepo, issueNote, isWebUrl, parseItemUrl, pullRequestNote } from "./format"
+import { actionChoices, conflictPrompt, excerpt, isBranchOf, isInFolder, isInRepo, issueNote, isWebUrl, parseItemUrl, pullRequestNote } from "./format"
 import {
   ACTION_MENU,
   BRANCH_MENU,
@@ -568,7 +568,11 @@ export default plugin.defineWindow((ctx) => {
       body: `These files have changes that would be overwritten:\n\n${names.join("\n")}\n\nCommit or stash them first.`,
       confirmLabel: "Ask OpenCode",
     })
-    if (!confirmed) return
+    if (confirmed) askOpenCode(prompt)
+  }
+
+  /** Adds a prompt to the composer, or says why it can't. The user edits and sends it. */
+  function askOpenCode(prompt: string) {
     if (!Composer.Active()) Toast.Error("Could not add the prompt", "Open a session with a composer first.")
     else if (!suggestPrompt(prompt))
       Toast.Info("The composer already has text", "Send or clear it, then try again.")
@@ -969,6 +973,7 @@ export default plugin.defineWindow((ctx) => {
     const method = repo && mergeMethod(state, repo)
     const choices = detail.tag === "ready" && repo ? actionChoices(detail.value, repo.mergeMethods) : undefined
     const main = choices?.main
+    const resolvePrompt = detail.tag === "ready" && repo ? conflictPrompt(detail.value, repo, state.branchPullRequest) : undefined
     return [
       backButton(view, () => {
         closeDetail(state)
@@ -996,6 +1001,7 @@ export default plugin.defineWindow((ctx) => {
                 },
                 onMenu: () => openActionMenu(directory, state, detail.value, choices, method),
               },
+              onResolve: resolvePrompt ? () => askOpenCode(resolvePrompt) : undefined,
               onAttach: () => attachPullRequest(repo, detail.value),
               onOpen: openUrl,
             }),
