@@ -481,6 +481,7 @@ export default plugin.defineWindow((ctx) => {
       label: "Switch branch",
       items: [
         ...branches.map((branch) => ({ id: branch, title: branch, checked: branch === current })),
+        ...(branches.length ? [] : [{ title: "No local branches", enabled: false }]),
         ...(hasMore ? [{ title: `Only ${branches.length} branches are shown`, enabled: false }] : []),
       ],
     })
@@ -499,18 +500,21 @@ export default plugin.defineWindow((ctx) => {
   }
 
   async function switchBranch(directory: string, state: DirectoryState, root: string, branch: string) {
-    if (isAgentActive(directory, root, "Can't switch branches now")) return
+    // A pull can start while the list of branches is open.
+    if (switching.has(directory) || isAgentActive(directory, root, "Can't switch branches now")) return
     const result = await branchCall<{ blockedBy: string[] }>(directory, "switchBranch", { branch })
     if (result.tag === "error") Toast.Error(`Could not switch to ${branch}`, result.message)
     if (result.tag !== "ready") return
     const { blockedBy } = result.value
     if (blockedBy.length)
       return offerHelp(`Can't switch to ${branch} yet`, blockedBy, `Commit or stash my changes so I can switch to \`${branch}\`.`)
+    state.branchStatus = undefined
     loadBranchStatus(directory, state)
     if (state.repo) state.repo = { ...state.repo, currentBranch: branch }
     // Also replaces a load that may have read the old branch.
     loadList(directory, state, { quiet: state.list.tag === "ready" })
     if (state.issuesLoad?.pending) loadIssues(directory, state, { quiet: state.issues?.tag === "ready" })
+    changed.Fire()
   }
 
   async function pullBranch(directory: string, state: DirectoryState) {

@@ -51,7 +51,7 @@ async function fetchUpstream(cwd: string): Promise<void> {
   if (!branch) return
   const format = "--format=%(upstream:remotename)%09%(upstream:remoteref)%09%(upstream)"
   const [remote, source, target] = (await run("git", ["for-each-ref", format, `refs/heads/${branch}`], cwd)).trim().split("\t")
-  if (!remote || !target?.startsWith("refs/remotes/")) return
+  if (!remote || !source || !target?.startsWith("refs/remotes/")) return
   const flags = ["--quiet", "--no-tags", "--no-prune", "--no-recurse-submodules", "--no-write-fetch-head", "--no-auto-maintenance", "--refmap="]
   await run("git", ["fetch", ...flags, "--", remote, `+${source}:${target}`], cwd)
 }
