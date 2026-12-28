@@ -229,7 +229,7 @@ Also:
 
 ### 5.5 Caching & Timeouts
 - Only the repo lookup is cached (5 minutes), because every call needs it and it takes longer than loading a list. **Refresh** skips the cache.
-- The GUI keeps loaded lists in memory. Coming back to a list older than 30 seconds, or after changing something on GitHub, reloads it while the old one stays on screen.
+- The GUI keeps loaded lists in memory. Coming back to a list older than 30 seconds, also by switching sessions, or after changing something on GitHub, reloads it while the old one stays on screen.
 - Fetching all remote branches has 80 seconds, as nobody waits for it. Which of them still exist is kept in memory for each folder.
 - Pushing has 5 minutes, and its RPC call 6, as the user's own hooks can run tests first.
 - Each other command has a 25-second timeout, and each RPC call 90 seconds, as one call can run several commands in a row. Switching and pulling are never stopped, as that would leave files of both versions. After 90 seconds the panel reports an error, but Git still finishes.
@@ -393,7 +393,7 @@ One button between **Review in OpenCode** and **Open in Browser** merges the PR 
 - **Push and create on GitHub**: pushes the branch, which does nothing if GitHub has it already, then opens `<repo>/compare/<default branch>...<branch>?expand=1` in the browser. The button shows a spinner until then. If the push is refused, nothing opens and the reason is shown. Afterwards a message says how many uncommitted files were left out.
 - **Pushing**: `git push --no-follow-tags --no-recurse-submodules <remote> <branch>:<branch>`, never with force, and nothing but this branch. Blocked while a session works in the same working tree, as its latest commits could be missing.
 - **Forks**: it pushes to `branch.<name>.pushRemote` or `remote.pushDefault` if set, then to where the branch already is, then to `origin`. The page is always of the repository that the panel shows.
-- **Afterwards**: the panel can't see when the PR is created, so **Refresh** brings up its shortcut.
+- **Afterwards**: once GitHub's page was opened, the panel looks for the PR each time Desktop's window gets focus, until it finds one or the user switches branches. A PR that OpenCode created shows after **Refresh**, or when the list reloads.
 
 ---
 

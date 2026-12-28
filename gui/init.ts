@@ -77,6 +77,8 @@ type DirectoryState = {
   createFrom?: string
   /** That branch is being pushed, before GitHub's page opens. */
   pushing?: boolean
+  /** GitHub's page was opened, so the user may be creating the pull request there. */
+  awaitingPullRequest?: boolean
   /** The latest lookup of the branch's pull request. An older one drops its result. */
   branchLoad?: object
   /** How the current branch compares with its remote branch. */
@@ -197,6 +199,7 @@ export default plugin.defineWindow((ctx) => {
       const { pullRequest, createFrom } = result.tag === "ready" ? result.value : {}
       state.branchPullRequest = pullRequest
       state.createFrom = createFrom
+      if (pullRequest) state.awaitingPullRequest = false
       changed.Fire()
     })
   }
@@ -413,6 +416,22 @@ export default plugin.defineWindow((ctx) => {
     changed.Fire()
   })
 
+  // Back from the browser, where the user may have created the pull request.
+  ctx.FocusChanged.Connect((focused) => {
+    if (!focused) return
+    states.forEach((state, directory) => {
+      if (state.awaitingPullRequest) loadList(directory, state, { quiet: state.list.tag === "ready" })
+    })
+  })
+
+  // Another session may have changed the branch or its pull request. Behind an open item, the list waits until the user goes back.
+  Sessions.RoutedChanged.Connect((session) => {
+    const state = session && states.get(session.directory)
+    if (!state || state.selected || state.selectedIssue || Layout.PanelState("main", session.id) === "closed") return
+    revisitList(session.directory, state)
+    changed.Fire()
+  })
+
   function openUrl(url: string) {
     if (isWebUrl(url)) System.OpenExternal(url)
     else Toast.Info("Only web links can be opened")
@@ -594,6 +613,7 @@ export default plugin.defineWindow((ctx) => {
 
   function showSwitched(directory: string, state: DirectoryState, branch: string) {
     state.branchStatus = undefined
+    state.awaitingPullRequest = false
     loadBranchStatus(directory, state)
     if (state.repo) state.repo = { ...state.repo, currentBranch: branch }
     // Also replaces a load that may have read the old branch.
@@ -645,11 +665,10 @@ export default plugin.defineWindow((ctx) => {
     if (result.tag === "error") Toast.Error(`Could not push ${branch}`, result.message)
     if (result.tag !== "ready") return
     const { url, uncommittedFiles } = result.value
+    state.awaitingPullRequest = true
     openUrl(url)
     if (uncommittedFiles)
       Toast.Info(`Pushed ${branch} without your uncommitted changes`, `${uncommittedFiles} ${uncommittedFiles === 1 ? "file is" : "files are"} not in the pull request yet.`)
-    // Look for the new pull request on the next visit.
-    if (state.listLoad) state.listLoad.time = 0
     loadBranchStatus(directory, state)
   }
 
