@@ -83,7 +83,7 @@ export async function pushTo(cwd: string, remote: string, branch: string): Promi
  */
 export async function pushBranch(cwd: string, branch: string, skipUncommitted = false): Promise<{ url?: string; uncommittedFiles: number }> {
   if ((await currentBranch(cwd)) !== branch) throw new GitPanelError("command_failed", `${branch} is no longer checked out. Click Refresh.`)
-  const uncommittedFiles = lines(await run("git", ["--no-optional-locks", "status", "--porcelain"], cwd)).length
+  const uncommittedFiles = lines(await run("git", ["--no-optional-locks", "status", "--porcelain", "--untracked-files=normal"], cwd)).length
   if (uncommittedFiles && !skipUncommitted) return { uncommittedFiles }
   const repo = await getRepoInfo(cwd)
   const { remote, fork } = await pushTarget(cwd, repo, branch)

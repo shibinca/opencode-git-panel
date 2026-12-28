@@ -525,10 +525,12 @@ describe("starting pull requests", () => {
     await writeFile(join(mine, "staged.txt"), "a")
     await git(mine, "add", "staged.txt")
     await writeFile(join(mine, "untracked.txt"), "b")
+    // Would hide untracked files.
+    await git(mine, "config", "status.showUntrackedFiles", "no")
     const before = await remoteRefs()
     expect(await pushBranch(mine, "feature/new")).toEqual({ uncommittedFiles: 2 })
     expect(await remoteRefs()).toBe(before)
-    expect(await git(mine, "status", "--porcelain")).toBe("A  staged.txt\n?? untracked.txt")
+    expect(await git(mine, "status", "--porcelain", "--untracked-files=normal")).toBe("A  staged.txt\n?? untracked.txt")
     await expect(pushBranch(mine, "other", true)).rejects.toThrow("no longer checked out")
   })
 

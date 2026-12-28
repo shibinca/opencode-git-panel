@@ -77,8 +77,8 @@ type DirectoryState = {
   createFrom?: string
   /** That branch is being pushed, before GitHub's page opens. */
   pushing?: boolean
-  /** GitHub's page was opened, so the user may be creating the pull request there. */
-  awaitingPullRequest?: boolean
+  /** The branch whose page was opened on GitHub, as the user may be creating its pull request there. */
+  awaitingPullRequest?: string
   /** The latest lookup of the branch's pull request. An older one drops its result. */
   branchLoad?: object
   /** How the current branch compares with its remote branch. */
@@ -199,7 +199,8 @@ export default plugin.defineWindow((ctx) => {
       const { pullRequest, createFrom } = result.tag === "ready" ? result.value : {}
       state.branchPullRequest = pullRequest
       state.createFrom = createFrom
-      if (pullRequest) state.awaitingPullRequest = false
+      // It was created, or the branch changed, also outside the panel.
+      if (result.tag === "ready" && createFrom !== state.awaitingPullRequest) state.awaitingPullRequest = undefined
       changed.Fire()
     })
   }
@@ -613,7 +614,6 @@ export default plugin.defineWindow((ctx) => {
 
   function showSwitched(directory: string, state: DirectoryState, branch: string) {
     state.branchStatus = undefined
-    state.awaitingPullRequest = false
     loadBranchStatus(directory, state)
     if (state.repo) state.repo = { ...state.repo, currentBranch: branch }
     // Also replaces a load that may have read the old branch.
@@ -676,7 +676,7 @@ export default plugin.defineWindow((ctx) => {
       if (confirmed) await pushAndCreate(directory, state, branch, true)
       return
     }
-    state.awaitingPullRequest = true
+    state.awaitingPullRequest = branch
     openUrl(url)
     loadBranchStatus(directory, state)
   }
