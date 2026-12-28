@@ -11,6 +11,7 @@ import type {
   MergeMethod,
   PullRequestDetail,
   PullRequestFilter,
+  PullRequestForm,
   PullRequestSummary,
   RepoInfo,
   StatusAction,
@@ -54,14 +55,17 @@ export const ACTION_MENU = "action-menu"
 /** The key of the branch button, which opens the list of branches. */
 export const BRANCH_MENU = "branch-menu"
 
+/** The key of the button that chooses the base branch of a new pull request. */
+export const BASE_MENU = "base-menu"
+
 export function message(text: string): UiNode {
   return ui.text(text, { w: "full", px: 16, py: 12, color: "text-weak", wrap: true, selectable: true })
 }
 
-function branchButton(view: View, branch: string, disabled: boolean, onPress: () => void): UiNode {
+function branchButton(view: View, key: string, label: string, branch: string, disabled: boolean, onPress: () => void): UiNode {
   return ui.row(
     {
-      key: BRANCH_MENU,
+      key,
       h: 24,
       maxW: 160,
       shrink: true,
@@ -73,7 +77,7 @@ function branchButton(view: View, branch: string, disabled: boolean, onPress: ()
       hover: disabled ? undefined : "surface-hover",
       opacity: disabled ? 0.5 : 1,
       role: "button",
-      label: `Switch branch, now on ${branch}`,
+      label,
       help: branch,
       menuTrigger: true,
       focusable: !disabled,
@@ -135,7 +139,7 @@ export function header(
   const { repo, status, switching } = props
   return ui.row({ w: "full", px: 16, py: 10, gap: 8, align: "center" }, [
     ui.text(repo?.nameWithOwner ?? "Git", { grow: 1, shrink: true, weight: "semibold", color: "text-strong", truncate: true }),
-    repo ? branchButton(view, repo.currentBranch ?? "No branch", switching, props.onBranch) : null,
+    repo ? branchButton(view, BRANCH_MENU, `Switch branch, now on ${repo.currentBranch ?? "No branch"}`, repo.currentBranch ?? "No branch", switching, props.onBranch) : null,
     status?.behind && status.branch === repo?.currentBranch ? pullButton(view, status, switching, props.onPull) : null,
     // The same size as the button, so nothing moves.
     props.loading || switching
@@ -319,6 +323,89 @@ export function branchShortcut(view: View, { number, title }: BranchPullRequest,
         ui.icon("chevron-right", { size: 14, color: "text-interactive" }),
       ],
     ),
+  ])
+}
+
+/** Takes the place of the shortcut when the branch has no pull request yet. */
+export function createShortcut(view: View, branch: string, onCreate: () => void): UiNode {
+  return ui.row({ w: "full", px: 16, pb: 8, gap: 8, align: "center" }, [
+    ui.button({ text: "Create PR", icon: "branch", variant: "outline", size: "small", onPress: view.Handler(onCreate) }),
+    ui.text(`from ${branch}`, { shrink: true, size: 12, color: "text-weak", truncate: true }),
+  ])
+}
+
+/** The form for a new pull request. */
+export function newPullRequest(
+  view: View,
+  form: PullRequestForm,
+  props: {
+    title: Editor
+    body: Editor
+    isDraft: boolean
+    /** The pull request is being created. */
+    creating: boolean
+    /** Another branch command is running, so nothing can start. */
+    busy: boolean
+    /** Why the last try failed. */
+    problem?: string
+    onBase: () => void
+    onDraft: (isDraft: boolean) => void
+    onCommit: () => void
+    onCreate: () => void
+    onAsk: () => void
+  },
+): UiNode {
+  const { title, body, isDraft, creating, busy, problem } = props
+  return ui.col({ key: "new-pull-request", w: "full", grow: 1, minH: 0, scrollY: true, px: 16, pb: 16, gap: 12 }, [
+    ui.text("New pull request", { w: "full", size: 16, weight: "semibold", color: "text-strong" }),
+    ui.row({ w: "full", gap: 8, wrap: true, align: "center" }, [
+      ui.text(`${form.branch} →`, { shrink: true, size: 12, color: "text-base", truncate: true }),
+      branchButton(view, BASE_MENU, `Choose the base branch, now ${form.base}`, form.base, busy, props.onBase),
+    ]),
+    ui.text(
+      form.commits
+        ? `${count(form.commits, "commit")}. Creating it pushes ${form.branch} to ${form.pushesTo}.`
+        : `${form.branch} has no commits yet that aren't on ${form.base}.`,
+      { w: "full", size: 12, color: "text-weak", wrap: true },
+    ),
+    form.uncommittedFiles
+      ? ui.row({ w: "full", gap: 8, wrap: true, align: "center" }, [
+          ui.text(`${count(form.uncommittedFiles, "uncommitted file")} won't be included.`, { size: 12, color: "status-warning", wrap: true }),
+          ui.button({ text: "Commit with OpenCode", variant: "outline", size: "small", onPress: view.Handler(props.onCommit) }),
+        ])
+      : null,
+    ui.field({ key: "new-title", editor: title, label: "Title", placeholder: "Title", readOnly: creating, w: "full" }),
+    ui.field({
+      key: "new-body",
+      editor: body,
+      label: "Description",
+      placeholder: "Description, in Markdown…",
+      multiline: true,
+      readOnly: creating,
+      w: "full",
+      minH: 160,
+      maxH: 400,
+    }),
+    ui.checkbox({ text: "Create as draft", checked: isDraft, disabled: creating, onChange: view.Handler((event) => props.onDraft(event.checked ?? false)) }),
+    problem ? ui.text(problem, { w: "full", size: 12, color: "status-danger", wrap: true, selectable: true }) : null,
+    ui.row({ w: "full", gap: 8, wrap: true, align: "center" }, [
+      ui.button({
+        text: "Create PR",
+        size: "small",
+        variant: "primary",
+        loading: creating,
+        disabled: busy || !form.commits || !title.Text().trim(),
+        onPress: view.Handler(props.onCreate),
+      }),
+      ui.button({
+        text: "Ask OpenCode",
+        size: "small",
+        variant: "ghost",
+        disabled: creating,
+        help: "Suggests a prompt to write and create it for you",
+        onPress: view.Handler(props.onAsk),
+      }),
+    ]),
   ])
 }
 

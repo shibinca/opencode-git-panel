@@ -33,6 +33,7 @@
 9. **Links from the chat**: Open PR and Issue links of the session's repository in the panel instead of the browser (see §6.7).
 10. **PR status**: Mark a draft as ready for review, convert a PR to a draft, close it or reopen it (see §6.6).
 11. **Switch branches**: Switch the session's folder to another local or remote branch, or a new one, without ever discarding changes, and pull its new commits (see §6.8).
+12. **Create a PR**: Push the current branch and create its PR from a form (see §6.9).
 
 ### 1.2 Non-Goals
 Don't add these without an agreed issue.
@@ -40,6 +41,7 @@ Don't add these without an agreed issue.
 - Fork repo switcher (the panel uses `gh repo set-default` / `upstream`).
 - Other write operations on GitHub: replying to a line of code, submitting reviews or approvals, editing or deleting review summaries and inline comments, editing titles or descriptions, closing or reopening issues, and creating issues.
 - Other Git operations: deleting, renaming or merging branches, checking out a PR, a UI for stashing, and a commit graph.
+- Extras for new PRs: staging and writing commits, pushing outside of creating a PR, reviewers, labels, assignees, and choosing between several templates.
 - Merge extras: auto-merge, admin override, and editing the commit message.
 - Commenting on diff lines and sending those comments to OpenCode. Desktop's `Comments.Add` can attach a line comment to the composer, but `ui.diffView` offers no way to pick a line in a diff made with `Diff.FromPatch`. Revisit when Desktop adds that, rather than building our own diff view.
 - Cross-repository global inbox across unrelated projects.
@@ -111,7 +113,8 @@ opencode-git-panel/
 │   └── providers/
 │       ├── exec.ts         # Runs `gh` and `git`, and classifies their errors
 │       ├── git.ts          # Listing, switching, fetching and pulling branches
-│       └── github.ts       # GitHub functions backed by `gh`
+│       ├── github.ts       # GitHub functions backed by `gh`
+│       └── pull-request.ts # The current branch's PR, and creating one
 ├── gui/
 │   ├── plugin.toml         # Desktop GUI manifest (id = "git-panel", contract = "1.22")
 │   ├── tsconfig.json       # Extends "@opencode/plugin/gui-experimental/tsconfig.json"
@@ -149,7 +152,9 @@ RPC ID: **`"git-panel"`**
 | `createBranch` | `{ name, start }` | `{ blockedBy }` | Creates a branch and switches to it. `start` is a `BranchStart`: the current commit, or a branch as it is on GitHub now. `blockedBy` is as in `switchBranch`. |
 | `fetchRemoteBranches` | `{}` | `{}` | Fetches the branches of every remote, and asks which still exist. |
 | `pullBranch` | `{ branch }` | `{ blockedBy }` | Fast-forwards to the commits fetched last, if `branch` is still checked out. `blockedBy` is as in `switchBranch`. |
-| `getBranchPullRequest` | `{}` | `{ pullRequest? }` | The current branch's open pull request (`branch`, `number`, `title`, `url`). Empty when there is none, or on a detached HEAD. |
+| `getBranchPullRequest` | `{}` | `{ pullRequest?, createFrom? }` | The current branch's open pull request (`branch`, `number`, `title`, `url`). Without one, `createFrom` is the branch if it has commits for one. Empty on a detached HEAD. |
+| `getPullRequestForm` | `{ base? }` | `{ form: PullRequestForm }` | Fetches the base branch, then returns what the form shows: the branches, commit and file counts, where it pushes to, and suggested texts. |
+| `createPullRequest` | `{ branch, base, title, body, isDraft }` | `{ number }` | Pushes `branch`, if it is still checked out, then creates the pull request. |
 | `getPullRequest` | `{ number }` | `{ detail: PullRequestDetail }` | Description, check counts, failed checks, changed files and all comments. |
 | `getPullRequestDiff` | `{ number }` | `{ patch, omittedFiles }` | Net unified diff, without the files Desktop can't show (see §7). |
 | `listIssues` | `{ state, search?, force? }` | `IssueList` (`repo`, `items`, `hasMore`) | `state` is `open`, `closed` or `all`. When Issues are turned off, `items` is empty and `repo.issuesEnabled` is false. |
@@ -204,7 +209,7 @@ For `gh api graphql`, pass strings (owner, name, search text) with `-f`, because
 | Look up repo | `gh repo view --json ...` | Also reads the user's permission and the allowed merge methods. |
 | List PRs or Issues | `gh api graphql --hostname <host> -f owner=<owner> -f name=<name> -f states[]=<STATE> -f query=...` | One GraphQL query with comment counts and, for PRs, the check rollup. Much smaller and faster than `gh pr list --json` or `gh issue list`. |
 | Search | `gh api graphql --hostname <host> -f searchQuery=... -f query=...` | Keeps only results of this repository and type, as the user can type any qualifier. |
-| Current branch's PR | `gh pr view --json number,title,url,state` | Runs in the folder, without `-R` or a number, so `gh` matches the branch and its owner. Closed and merged ones are dropped. A local branch with another name than the PR's can be missed. |
+| Current branch's PR | `gh pr view --json number,title,url,state,headRefOid` | Runs in the folder, without `-R` or a number, so `gh` matches the branch and its owner. Closed and merged ones are dropped. A local branch with another name than the PR's can be missed. |
 | PR detail | `gh pr view <num> -R <repo> --json ...` and `gh api --hostname <host> repos/<owner>/<repo>/pulls/<num>/comments --paginate` | The second call gets inline code comments. All comments are merged, oldest first. |
 | PR checks | `gh pr checks <num> -R <repo> --json bucket,name,workflow,link` | Runs alongside PR detail. Unlike `gh pr view`, it leaves out older runs of a check that ran again. It fails when there are no checks, which counts as none. |
 | PR permissions | `gh api graphql --hostname <host> -f owner=<owner> -f name=<name> -F number=<num> -f query=...` | Runs alongside PR detail, as `gh pr view` can't return `viewerCanUpdate`, `viewerCanClose` and `viewerCanReopen`. |
@@ -212,6 +217,7 @@ For `gh api graphql`, pass strings (owner, name, search text) with `-f`, because
 | Issue detail | `gh issue view <num> -R <repo> --json ...` | |
 | Add comment | `gh api --method POST --hostname <host> repos/<owner>/<repo>/issues/<num>/comments -F body=@-` | The text goes through stdin, so its length and special characters are safe on Windows. |
 | Edit or delete comment | `gh api --method PATCH\|DELETE --hostname <host> repos/<owner>/<repo>/issues/comments/<id>` | Editing adds `-F body=@-`. The ID comes from the end of the comment's URL, and `viewerDidAuthor` tells whose it is. |
+| Create PR | `gh pr create -R <repo> --base=<base> --head=<branch> --title=<title> --body-file=- [--draft]` | After `git push`. From a fork, the head is `<owner>:<branch>`. With `--head`, `gh` never pushes or forks by itself. |
 | Change PR status | `gh pr ready <num> -R <repo>` (with `--undo` for a draft), `gh pr close <num> -R <repo>` or `gh pr reopen <num> -R <repo>` | Never passes `--delete-branch`. |
 | Merge PR | `gh pr merge <num> -R <repo> --merge\|--squash\|--rebase --match-head-commit <headSha>` | Never passes `--admin`, `--auto` or `--delete-branch`. The repository's own setting decides whether the branch is deleted. |
 
@@ -227,6 +233,7 @@ Also:
 - Only the repo lookup is cached (5 minutes), because every call needs it and it takes longer than loading a list. **Refresh** skips the cache.
 - The GUI keeps loaded lists in memory. Coming back to a list older than 30 seconds, or after changing something on GitHub, reloads it while the old one stays on screen.
 - Fetching all remote branches has 80 seconds, as nobody waits for it. Which of them still exist is kept in memory for each folder.
+- Pushing for a new PR has 5 minutes, and its RPC call 7, as the user's own hooks can run tests first.
 - Each other command has a 25-second timeout, and each RPC call 90 seconds, as one call can run several commands in a row. Switching and pulling are never stopped, as that would leave files of both versions. After 90 seconds the panel reports an error, but Git still finishes.
 - A response that arrives after a newer request, or after the user moved on, is dropped.
 
@@ -260,7 +267,7 @@ Also:
   - PRs: `Open` | `Closed` | `Merged` | `All`
   - Issues: `Open` | `Closed` | `All`
 - Search box (`ui.field` backed by `ctx.CreateEditor`). Enter searches GitHub within the selected filter, and emptying the box brings the list back.
-- **Shortcut to the current branch's PR**, above the PR list: "This branch: #18 Title". It loads beside the list, because it takes longer, and is left out when there is no open PR or the lookup fails.
+- **Shortcut to the current branch's PR**, above the PR list: "This branch: #18 Title". It loads beside the list, because it takes longer, and is left out when there is no open PR or the lookup fails. When the branch has commits but no open PR, **Create PR** takes its place (§6.9).
 - Virtualized list (`ui.virtualList`):
   - **PR Row**: `#123` + title, state/draft/review badges, overall CI rollup badge (`checkState`), `@author · head → base · +add/-del · commentCount · updated`, labels (up to 3 + `+N`).
   - **Issue Row**: `#45` + title, state badge, `@author · commentCount · updated`, labels (up to 3 + `+N`).
@@ -382,11 +389,20 @@ One button between **Review in OpenCode** and **Open in Browser** merges the PR 
 
 - **Pulling**: `git merge --ff-only --no-autostash --no-overwrite-ignore @{upstream}`, so it uses the commits already fetched and never creates a merge. Changes in the way are handled as when switching.
 
+### 6.9 Creating a PR
+- **When**: the current branch isn't the default one, has no open PR, and has commits that aren't on the default branch. After a squash merge the commits still look new, so a branch whose latest commit was already merged doesn't count.
+- **Form**: base branch, title, description and draft. The title starts with the commit's, if there is only one, and the description with the repository's template from the base branch, if there is a single one. The text is kept for each branch while the panel is open, also after a failure.
+- **What will happen** is on the form before the user clicks: the number of commits, the repository it pushes to, and how many uncommitted files won't be included. **Commit with OpenCode** suggests a prompt for those. **Refresh** reads all of this again.
+- **Pushing**: `git push --no-follow-tags --no-recurse-submodules <remote> <branch>:<branch>`, never with force, and nothing but this branch. When it is refused, no PR is created. If only the second step fails, the message says that the branch was pushed.
+- **Forks**: it pushes to `branch.<name>.pushRemote` or `remote.pushDefault` if set, then to where the branch already is, then to `origin`. The PR goes to the repository that the panel shows.
+- **Ask OpenCode**: suggests a prompt to create the PR instead, never sent and never replacing text the user typed.
+- **Blocked** while a session works in the same working tree, as its latest commits could be missing, and when the branch is no longer checked out.
+
 ---
 
 ## 7. Security, Performance & Edge Cases
 
-- **Writes are always deliberate**: comments, merges, status changes, switching or creating branches and pulling only follow a click by the user, and merging, closing and deleting also need a confirmation. A write that fails or times out is never retried automatically, because it may have reached GitHub.
+- **Writes are always deliberate**: comments, merges, status changes, new PRs, switching or creating branches and pulling only follow a click by the user, and merging, closing and deleting also need a confirmation. A write that fails or times out is never retried automatically, because it may have reached GitHub.
 - **No shell injection**: Always call `execFile("gh", [...])` and `execFile("git", [...])` with argument arrays.
 - **Diff limits**: Desktop's `Diff.FromPatch()` throws above 64 files, 10,000 lines in one file, or 2 MiB. The server drops whole files that would exceed these limits (with a 1.5 MB total) and returns `omittedFiles`, so the patch always stays valid. GitHub itself refuses diffs above 300 files, which the panel shows as an error.
 - **Bounded composer notes**: Cap attached note payloads at ~12 KiB (up to 10 failed checks + body + up to 10 recent comments + changed file list). Failed checks come before the body, so a long one can't cut them off.

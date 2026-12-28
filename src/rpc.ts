@@ -126,12 +126,38 @@ export const GitPanelRpc = Rpc.define({
       },
       errors,
     },
-    /** Returns `{ pullRequest?: BranchPullRequest }`, empty when the current branch has no open pull request. */
+    /** Returns `{ form: PullRequestForm }` for the current branch. Without `base`, for the default branch. */
+    getPullRequestForm: {
+      input: { type: "object", properties: { base: { type: "string", minLength: 1 } }, additionalProperties: false },
+      output: { type: "object", properties: { form: { type: "object" } }, required: ["form"] },
+      errors,
+    },
+    /** Pushes `branch`, if it is still checked out, and creates its pull request. The input is `NewPullRequest`. */
+    createPullRequest: {
+      input: {
+        type: "object",
+        properties: {
+          branch: { type: "string", minLength: 1 },
+          base: { type: "string", minLength: 1 },
+          title: { type: "string", minLength: 1 },
+          body: { type: "string" },
+          isDraft: { type: "boolean" },
+        },
+        required: ["branch", "base", "title", "body", "isDraft"],
+        additionalProperties: false,
+      },
+      output: { type: "object", properties: { number: { type: "integer" } }, required: ["number"] },
+      errors,
+    },
+    /**
+     * Returns `{ pullRequest?: BranchPullRequest, createFrom?: string }`. `createFrom` is the current branch when it has no
+     * open pull request but has commits for one.
+     */
     getBranchPullRequest: {
       input: noData,
       output: {
         type: "object",
-        properties: { pullRequest: { type: "object" } },
+        properties: { pullRequest: { type: "object" }, createFrom: { type: "string" } },
       },
       errors,
     },

@@ -127,6 +127,34 @@ export interface RemoteBranch {
   branch: string
 }
 
+/** What the form for a new pull request shows. */
+export interface PullRequestForm {
+  /** The top folder of the working tree. */
+  root: string
+  /** The current branch, which gets the pull request. */
+  branch: string
+  base: string
+  /** Branches to choose as base, the default one first. */
+  bases: string[]
+  /** The `owner/name` that the branch is pushed to. On a fork, not the repository that gets the pull request. */
+  pushesTo: string
+  /** How many commits are not on the base branch. */
+  commits: number
+  /** Includes files that Git doesn't track yet. */
+  uncommittedFiles: number
+  /** Suggestions to start with. They can be empty. */
+  title: string
+  body: string
+}
+
+export interface NewPullRequest {
+  branch: string
+  base: string
+  title: string
+  body: string
+  isDraft: boolean
+}
+
 /** Where a new branch starts: at the current commit, or at a branch as it is on GitHub now. */
 export type BranchStart =
   /** `branch` is the one the user saw as current. Missing on a detached HEAD. */
