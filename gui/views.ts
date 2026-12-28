@@ -296,9 +296,8 @@ function issueRow(view: View, issue: IssueSummary, onSelect: (number: number) =>
   )
 }
 
-/** A shortcut to the pull request of the current branch, in the blue of the selected tab's line. */
-export function branchShortcut(view: View, { number, title }: BranchPullRequest, onSelect: (number: number) => void): UiNode {
-  const text = `This branch: #${number} ${title}`
+/** A button above the list for the current branch, in the blue of the selected tab's line. */
+function shortcut(view: View, text: string, help: string, onPress: () => void): UiNode {
   return ui.row({ w: "full", px: 16, pb: 8 }, [
     ui.row(
       {
@@ -314,8 +313,8 @@ export function branchShortcut(view: View, { number, title }: BranchPullRequest,
         focusable: true,
         role: "button",
         label: text,
-        help: title,
-        onPress: view.Handler(() => onSelect(number)),
+        help,
+        onPress: view.Handler(onPress),
       },
       [
         ui.icon("branch", { size: 14, color: "text-interactive" }),
@@ -326,12 +325,13 @@ export function branchShortcut(view: View, { number, title }: BranchPullRequest,
   ])
 }
 
-/** Takes the place of the shortcut when the branch has no pull request yet. */
+export function branchShortcut(view: View, { number, title }: BranchPullRequest, onSelect: (number: number) => void): UiNode {
+  return shortcut(view, `This branch: #${number} ${title}`, title, () => onSelect(number))
+}
+
+/** Takes the place of `branchShortcut` when the branch has no pull request yet. */
 export function createShortcut(view: View, branch: string, onCreate: () => void): UiNode {
-  return ui.row({ w: "full", px: 16, pb: 8, gap: 8, align: "center" }, [
-    ui.button({ text: "Create PR", icon: "branch", variant: "outline", size: "small", onPress: view.Handler(onCreate) }),
-    ui.text(`from ${branch}`, { shrink: true, size: 12, color: "text-weak", truncate: true }),
-  ])
+  return shortcut(view, `Create PR from ${branch}`, branch, onCreate)
 }
 
 /** The form for a new pull request. */
