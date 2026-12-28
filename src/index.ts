@@ -1,6 +1,6 @@
 import { Plugin } from "@opencode/plugin"
 import { GitPanelError } from "./providers/exec.js"
-import { fetchBranch, fetchRemoteBranches, listBranches, pullBranch, switchBranch } from "./providers/git.js"
+import { createBranch, fetchBranch, fetchRemoteBranches, listBranches, pullBranch, switchBranch } from "./providers/git.js"
 import {
   addComment,
   changePullRequestStatus,
@@ -16,7 +16,7 @@ import {
   updateComment,
 } from "./providers/github.js"
 import { GitPanelRpc } from "./rpc.js"
-import type { ErrorCode, IssueFilter, MergeMethod, PullRequestFilter, StatusAction } from "./types.js"
+import type { BranchStart, ErrorCode, IssueFilter, MergeMethod, PullRequestFilter, StatusAction } from "./types.js"
 
 /** Turns a `GitPanelError` into a declared RPC error. */
 async function respond<T, E>(
@@ -45,6 +45,10 @@ export default Plugin.define({
       switchBranch: (input, context) => {
         const { branch, remote } = input as { branch: string; remote?: string }
         return respond(context, async () => ({ blockedBy: await switchBranch(cwd, branch, remote) }))
+      },
+      createBranch: (input, context) => {
+        const { name, start } = input as { name: string; start: BranchStart }
+        return respond(context, async () => ({ blockedBy: await createBranch(cwd, name, start) }))
       },
       fetchRemoteBranches: (_input, context) =>
         respond(context, async () => {

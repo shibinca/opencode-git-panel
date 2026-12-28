@@ -1,7 +1,8 @@
 import { lstat } from "node:fs/promises"
 import { join } from "node:path"
-import type { BranchList, BranchStatus, RemoteBranch } from "../types.js"
+import type { BranchList, BranchStart, BranchStatus, RemoteBranch } from "../types.js"
 import { GitPanelError, run } from "./exec.js"
+import { parseRemotes } from "./github.js"
 
 const MAX_BRANCHES = 20
 
@@ -200,20 +201,66 @@ async function updateFiles(cwd: string, target: string, args: string[]): Promise
   }
 }
 
+/** Refuses to leave commits that only a detached HEAD has. */
+async function checkNoLostCommits(cwd: string): Promise<void> {
+  if (await currentBranch(cwd)) return
+  const lost = await run("git", ["rev-list", "--max-count=1", "HEAD", "--not", "--branches", "--tags", "--remotes"], cwd)
+  if (lost.trim()) throw new GitPanelError("command_failed", "You have commits that aren't on any branch. Create a branch for them first, or they would be lost.")
+}
+
 /** With `remote`, creates a local branch from the remote's one. Git does that last, so a refused switch leaves no branch behind. */
 export async function switchBranch(cwd: string, branch: string, remote?: string): Promise<string[]> {
   const ref = remote ? `refs/remotes/${remote}/${branch}` : `refs/heads/${branch}`
   // Git would read a name such as "--force" as an option.
   if (branch.startsWith("-")) throw new GitPanelError("command_failed", `${branch} is not a valid branch name.`)
   await run("git", ["show-ref", "--verify", ref], cwd)
-  if (!(await currentBranch(cwd))) {
-    const lost = await run("git", ["rev-list", "--max-count=1", "HEAD", "--not", "--branches", "--tags", "--remotes"], cwd)
-    if (lost.trim()) throw new GitPanelError("command_failed", "You have commits that aren't on any branch. Create a branch for them first, or they would be lost.")
-  }
+  await checkNoLostCommits(cwd)
   // `--create` fails if there is a local branch of that name, so it never overwrites one.
   if (remote) return updateFiles(cwd, ref, ["switch", "--quiet", "--no-overwrite-ignore", "--create", branch, "--track", ref])
   // Without `--no-guess`, Git could create a branch from a remote one.
   return updateFiles(cwd, ref, ["switch", "--quiet", "--no-guess", "--no-overwrite-ignore", branch])
+}
+
+async function checkNewName(cwd: string, name: string): Promise<void> {
+  const valid = name !== "HEAD" && !name.startsWith("-") && (await run("git", ["check-ref-format", `refs/heads/${name}`], cwd).then(() => true, () => false))
+  if (!valid) throw new GitPanelError("command_failed", `"${name}" is not a valid branch name. Use letters, numbers, "-" and "/", without spaces.`)
+  // Where file names ignore case, a second branch that differs only in case could hide the first.
+  const branches = lines(await run("git", ["for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads"], cwd))
+  const taken = branches.find((branch) => branch.toLowerCase() === name.toLowerCase())
+  if (taken) throw new GitPanelError("command_failed", `There is already a branch named ${taken}.`)
+}
+
+/** Fetches a branch of a GitHub repository and returns its newest commit. */
+async function fetchLatest(cwd: string, repository: string, branch: string): Promise<string> {
+  const output = await run("git", ["remote", "-v"], cwd)
+  // A remote can push to another repository than it fetches from.
+  const fetchLines = lines(output).filter((line) => line.includes(" (fetch)"))
+  const remotes = fetchLines.map((line) => [line.split("\t")[0], line])
+  // A renamed repository can still have its old name here, but a single remote can only be that one.
+  const remote = remotes.length === 1 ? remotes[0] : remotes.find(([, line]) => parseRemotes(line).includes(repository.toLowerCase()))
+  if (!remote) throw new GitPanelError("command_failed", `No Git remote of this folder points to ${repository}.`)
+  const target = `refs/remotes/${remote[0]}/${branch}`
+  await run("git", [...SAFE_FETCH, "--", remote[0], `+refs/heads/${branch}:${target}`], cwd)
+  return (await run("git", ["rev-parse", "--verify", `${target}^{commit}`], cwd)).trim()
+}
+
+/**
+ * Creates a branch and switches to it. `--create` never overwrites one, and `--no-track` keeps the new branch from
+ * pushing to or pulling from the one it started at.
+ */
+export async function createBranch(cwd: string, name: string, start: BranchStart): Promise<string[]> {
+  await checkNewName(cwd, name)
+  const args = ["switch", "--quiet", "--no-overwrite-ignore", "--no-track", "--create", name]
+  if (start.from === "latest") {
+    await checkNoLostCommits(cwd)
+    const commit = await fetchLatest(cwd, start.repository, start.branch)
+    return updateFiles(cwd, commit, [...args, commit])
+  }
+  if ((await currentBranch(cwd)) !== (start.branch ?? ""))
+    throw new GitPanelError("command_failed", `${start.branch ?? "The commit you started from"} is no longer checked out. Click Refresh.`)
+  // Stays at the same commit, so no files change.
+  await run("git", [...SAFE_CONFIG, ...args], cwd, undefined, 0)
+  return []
 }
 
 /** Only fast-forwards, to the commits that `fetchBranch` got, so it never creates a merge. */

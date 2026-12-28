@@ -3,6 +3,7 @@ import ui from "@opencode/ui"
 import type {
   BranchList,
   BranchPullRequest,
+  BranchStart,
   BranchStatus,
   IssueDetail,
   IssueFilter,
@@ -105,6 +106,9 @@ const STALE_MS = 30_000
 const RPC_TIMEOUT_SECONDS = 90
 
 const MAX_BLOCKING_FILES = 10
+// Menu items. A branch name can't contain a colon.
+const NEW_FROM_CURRENT = "new:current"
+const NEW_FROM_LATEST = "new:latest"
 
 const STATUS_ACTIONS: StatusAction[] = ["ready", "draft", "close", "reopen"]
 
@@ -484,6 +488,9 @@ export default plugin.defineWindow((ctx) => {
     const { root, branches, current, hasMore, hasMoreRemote } = list.value
     // A branch name can't contain a colon, so these can't be mistaken for a local branch.
     const remoteBranches = list.value.remoteBranches.map((item) => ({ ...item, id: `remote:${item.remote}/${item.branch}` }))
+    const { repo } = state
+    const latest: BranchStart | undefined =
+      repo?.defaultBranch && repo.defaultBranch !== current ? { from: "latest", repository: repo.nameWithOwner, branch: repo.defaultBranch } : undefined
     if (isAgentActive(directory, root, "Can't switch branches now")) return
     const picked = await Menu.OpenAsync({
       anchorKey: BRANCH_MENU,
@@ -505,8 +512,14 @@ export default plugin.defineWindow((ctx) => {
               },
             ]
           : []),
+        { kind: "separator" },
+        { id: NEW_FROM_CURRENT, title: `New branch from ${current ?? "current commit"}…` },
+        // On the default branch, Pull already gets the latest commits.
+        ...(latest ? [{ id: NEW_FROM_LATEST, title: `New branch from latest ${latest.branch}…` }] : []),
       ],
     })
+    if (picked === NEW_FROM_CURRENT) return createBranch(directory, state, root, current ?? "the current commit", { from: "current", ...(current ? { branch: current } : {}) })
+    if (picked === NEW_FROM_LATEST && latest) return createBranch(directory, state, root, `the latest ${latest.branch}`, latest)
     const remoteBranch = remoteBranches.find(({ id }) => id === picked)
     if (remoteBranch) await switchBranch(directory, state, root, remoteBranch.branch, remoteBranch.remote)
     else if (picked && picked !== current && branches.includes(picked)) await switchBranch(directory, state, root, picked)
@@ -533,6 +546,42 @@ export default plugin.defineWindow((ctx) => {
     const { blockedBy } = result.value
     if (blockedBy.length)
       return offerHelp(`Can't switch to ${branch} yet`, blockedBy, `Commit or stash my changes so I can switch to \`${branch}\`.`)
+    showSwitched(directory, state, branch)
+  }
+
+  /** Asks for a name, then creates a branch there and switches to it. Asks again, with the reason, when that fails. */
+  async function createBranch(directory: string, state: DirectoryState, root: string, origin: string, start: BranchStart) {
+    let name = ""
+    let problem = ""
+    while (true) {
+      const entered = await Dialog.PromptAsync({
+        title: "New branch",
+        body: problem || `Starts from ${origin}. Your uncommitted changes come along.`,
+        initial: name,
+        placeholder: "my-new-branch",
+        confirmLabel: "Create branch",
+      })
+      // Cancelled. Without a name it is an empty text instead.
+      if (typeof entered !== "string") return
+      name = entered.trim()
+      if (!name) {
+        problem = "Enter a name for the new branch."
+        continue
+      }
+      // Another branch command or a session can start while the dialog is open.
+      if (switching.has(directory) || isAgentActive(directory, root, "Can't create a branch now")) return
+      const result = await branchCall<{ blockedBy: string[] }>(directory, "createBranch", { name, start })
+      if (result.tag === "ready") {
+        const { blockedBy } = result.value
+        if (!blockedBy.length) return showSwitched(directory, state, name)
+        return offerHelp(`Can't create ${name} yet`, blockedBy, `Commit or stash my changes so I can create \`${name}\` from ${origin}.`)
+      }
+      if (result.tag !== "error") return
+      problem = result.message
+    }
+  }
+
+  function showSwitched(directory: string, state: DirectoryState, branch: string) {
     state.branchStatus = undefined
     loadBranchStatus(directory, state)
     if (state.repo) state.repo = { ...state.repo, currentBranch: branch }

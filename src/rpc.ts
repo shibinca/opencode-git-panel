@@ -79,6 +79,21 @@ export const GitPanelRpc = Rpc.define({
       },
       errors,
     },
+    /** Creates a branch and switches to it. `start` is a `BranchStart`. Returns the same as `switchBranch`. */
+    createBranch: {
+      input: {
+        type: "object",
+        properties: { name: { type: "string", minLength: 1 }, start: { type: "object" } },
+        required: ["name", "start"],
+        additionalProperties: false,
+      },
+      output: {
+        type: "object",
+        properties: { blockedBy: { type: "array" } },
+        required: ["blockedBy"],
+      },
+      errors,
+    },
     /** Fetches from the remote, which changes no files, and returns `BranchStatus`. */
     fetchBranch: {
       input: noData,

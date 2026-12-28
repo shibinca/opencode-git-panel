@@ -127,6 +127,13 @@ export interface RemoteBranch {
   branch: string
 }
 
+/** Where a new branch starts: at the current commit, or at a branch as it is on GitHub now. */
+export type BranchStart =
+  /** `branch` is the one the user saw as current. Missing on a detached HEAD. */
+  | { from: "current"; branch?: string }
+  /** `repository` is `owner/name`. */
+  | { from: "latest"; repository: string; branch: string }
+
 export interface BranchList {
   /** The top folder of the working tree. */
   root: string
