@@ -1,6 +1,7 @@
 import ui from "@opencode/ui"
 import type {
   BranchPullRequest,
+  BranchStatus,
   CheckState,
   Comment,
   FailedCheck,
@@ -50,20 +51,94 @@ export const STATUS_LABELS: Record<StatusAction, string> = {
 /** The key of the arrow that opens the menu of the action button. */
 export const ACTION_MENU = "action-menu"
 
+/** The key of the branch button, which opens the list of branches. */
+export const BRANCH_MENU = "branch-menu"
+
 export function message(text: string): UiNode {
   return ui.text(text, { w: "full", px: 16, py: 12, color: "text-weak", wrap: true, selectable: true })
 }
 
+function branchButton(view: View, branch: string, disabled: boolean, onPress: () => void): UiNode {
+  return ui.row(
+    {
+      key: BRANCH_MENU,
+      h: 24,
+      maxW: 160,
+      shrink: true,
+      px: 8,
+      gap: 4,
+      align: "center",
+      radius: 6,
+      border: "border-base",
+      hover: disabled ? undefined : "surface-hover",
+      opacity: disabled ? 0.5 : 1,
+      role: "button",
+      label: `Switch branch, now on ${branch}`,
+      help: branch,
+      menuTrigger: true,
+      focusable: !disabled,
+      disabled,
+      onPress: view.Handler(onPress),
+    },
+    [
+      ui.icon("branch", { size: 14, color: "text-weak" }),
+      ui.text(branch, { shrink: true, size: 12, color: "text-base", truncate: true }),
+      ui.icon("chevron-down", { size: 14, color: "text-weak" }),
+    ],
+  )
+}
+
+function count(number: number, thing: string): string {
+  return number === 1 ? `1 ${thing}` : `${number} ${thing}s`
+}
+
+/** Shown when the branch is behind its remote branch. With local commits too, a pull would need a merge, so it only says so. */
+function pullButton(view: View, { ahead, behind }: BranchStatus, disabled: boolean, onPress: () => void): UiNode {
+  if (ahead)
+    return ui.badge({ text: "Diverged", variant: "warning", help: `${count(ahead, "local commit")} and ${count(behind, "remote commit")} to combine` })
+  const label = `Pull ${count(behind, "new commit")}`
+  return ui.row(
+    {
+      h: 24,
+      shrink: false,
+      px: 8,
+      align: "center",
+      radius: 6,
+      border: "text-interactive",
+      hover: disabled ? undefined : "surface-hover",
+      opacity: disabled ? 0.5 : 1,
+      role: "button",
+      label,
+      help: label,
+      focusable: !disabled,
+      disabled,
+      onPress: view.Handler(onPress),
+    },
+    [ui.text(`Pull ${behind}`, { size: 12, weight: "medium", color: "text-strong" })],
+  )
+}
+
 export function header(
   view: View,
-  props: { repo?: RepoInfo; loading: boolean; onRefresh: () => void; onOpen: (url: string) => void },
+  props: {
+    repo?: RepoInfo
+    status?: BranchStatus
+    loading: boolean
+    /** Whether the branch is being switched or pulled. */
+    switching: boolean
+    onBranch: () => void
+    onPull: () => void
+    onRefresh: () => void
+    onOpen: (url: string) => void
+  },
 ): UiNode {
-  const { repo } = props
+  const { repo, status, switching } = props
   return ui.row({ w: "full", px: 16, py: 10, gap: 8, align: "center" }, [
     ui.text(repo?.nameWithOwner ?? "Git", { grow: 1, shrink: true, weight: "semibold", color: "text-strong", truncate: true }),
-    repo?.currentBranch ? ui.badge({ text: repo.currentBranch, icon: "branch" }) : null,
+    repo ? branchButton(view, repo.currentBranch ?? "No branch", switching, props.onBranch) : null,
+    status?.behind && status.branch === repo?.currentBranch ? pullButton(view, status, switching, props.onPull) : null,
     // The same size as the button, so nothing moves.
-    props.loading
+    props.loading || switching
       ? ui.row({ w: 24, h: 24, shrink: false, align: "center", justify: "center" }, [ui.loader({ size: 14, label: "Loading" })])
       : ui.iconButton({
           icon: "refresh",
