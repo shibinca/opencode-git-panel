@@ -471,10 +471,12 @@ export default plugin.defineWindow((ctx) => {
 
   async function chooseBranch(directory: string, state: DirectoryState) {
     if (switching.has(directory)) return
+    if (isAgentActive(directory, state.branchStatus?.root ?? directory, "Can't switch branches now")) return
     const list = await branchCall<BranchList>(directory, "listBranches", {})
     if (list.tag === "error") Toast.Error("Could not list the branches", list.message)
     if (list.tag !== "ready") return
     const { root, branches, current, hasMore } = list.value
+    if (isAgentActive(directory, root, "Can't switch branches now")) return
     const picked = await Menu.OpenAsync({
       anchorKey: BRANCH_MENU,
       align: "end",
