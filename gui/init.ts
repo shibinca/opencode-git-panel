@@ -549,24 +549,36 @@ export default plugin.defineWindow((ctx) => {
     showSwitched(directory, state, branch)
   }
 
-  /** Asks for a name, then creates a branch there and switches to it. */
+  /** Asks for a name, then creates a branch there and switches to it. Asks again, with the reason, when that fails. */
   async function createBranch(directory: string, state: DirectoryState, root: string, origin: string, start: BranchStart) {
-    const entered = await Dialog.PromptAsync({
-      title: "New branch",
-      body: `Starts from ${origin}. Your uncommitted changes come along.`,
-      placeholder: "my-new-branch",
-      confirmLabel: "Create branch",
-    })
-    const name = entered?.trim()
-    // Another branch command or a session can start while the dialog is open.
-    if (!name || switching.has(directory) || isAgentActive(directory, root, "Can't create a branch now")) return
-    const result = await branchCall<{ blockedBy: string[] }>(directory, "createBranch", { name, start })
-    if (result.tag === "error") Toast.Error(`Could not create ${name}`, result.message)
-    if (result.tag !== "ready") return
-    const { blockedBy } = result.value
-    if (blockedBy.length)
-      return offerHelp(`Can't create ${name} yet`, blockedBy, `Commit or stash my changes so I can create \`${name}\` from ${origin}.`)
-    showSwitched(directory, state, name)
+    let name = ""
+    let problem = ""
+    while (true) {
+      const entered = await Dialog.PromptAsync({
+        title: "New branch",
+        body: problem || `Starts from ${origin}. Your uncommitted changes come along.`,
+        initial: name,
+        placeholder: "my-new-branch",
+        confirmLabel: "Create branch",
+      })
+      // Cancelled. Without a name it is an empty text instead.
+      if (typeof entered !== "string") return
+      name = entered.trim()
+      if (!name) {
+        problem = "Enter a name for the new branch."
+        continue
+      }
+      // Another branch command or a session can start while the dialog is open.
+      if (switching.has(directory) || isAgentActive(directory, root, "Can't create a branch now")) return
+      const result = await branchCall<{ blockedBy: string[] }>(directory, "createBranch", { name, start })
+      if (result.tag === "ready") {
+        const { blockedBy } = result.value
+        if (!blockedBy.length) return showSwitched(directory, state, name)
+        return offerHelp(`Can't create ${name} yet`, blockedBy, `Commit or stash my changes so I can create \`${name}\` from ${origin}.`)
+      }
+      if (result.tag !== "error") return
+      problem = result.message
+    }
   }
 
   function showSwitched(directory: string, state: DirectoryState, branch: string) {
