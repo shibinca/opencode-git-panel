@@ -1,6 +1,6 @@
 import { lstat } from "node:fs/promises"
 import { join } from "node:path"
-import type { BranchList, BranchStatus } from "../types.js"
+import type { BranchList, BranchStatus, RemoteBranch } from "../types.js"
 import { GitPanelError, run } from "./exec.js"
 
 const MAX_BRANCHES = 20
@@ -11,24 +11,74 @@ const MAX_BRANCHES = 20
  */
 const SAFE_CONFIG = ["-c", "core.fsmonitor=false", "-c", "submodule.recurse=false"]
 
+// Fetching every branch can take a while, and nobody waits for it.
+const FETCH_ALL_TIMEOUT_MS = 80_000
+
+/**
+ * A plain `git fetch` follows the user's settings, which can delete local tags or overwrite local branches. That must
+ * not happen in the background, so these only allow updates of the branches that are named after them.
+ */
+const SAFE_FETCH = ["fetch", "--quiet", "--no-tags", "--no-prune", "--no-recurse-submodules", "--no-write-fetch-head", "--no-auto-maintenance", "--refmap="]
+
+/** Which branches still exist, for each folder and remote. Git keeps branches it once fetched, and pruning could lose commits. */
+const existingBranches = new Map<string, Map<string, Set<string>>>()
+
 /** Reads one branch per line, with "*" before the current one and a space before the others. */
-export function parseBranches(output: string): Omit<BranchList, "root"> {
-  const lines = output.split(/\r?\n/).filter(Boolean)
-  const current = lines.find((line) => line.startsWith("*"))?.slice(1)
-  const others = lines.filter((line) => !line.startsWith("*")).map((line) => line.slice(1))
+export function parseBranches(output: string): Omit<BranchList, "root" | "remoteBranches" | "hasMoreRemote"> {
+  const all = lines(output)
+  const current = all.find((line) => line.startsWith("*"))?.slice(1)
+  const others = all.filter((line) => !line.startsWith("*")).map((line) => line.slice(1))
   return {
     branches: [...(current ? [current] : []), ...others].slice(0, MAX_BRANCHES),
     ...(current ? { current } : {}),
-    hasMore: lines.length > MAX_BRANCHES,
+    hasMore: all.length > MAX_BRANCHES,
   }
 }
 
+function lines(output: string): string[] {
+  return output.split(/\r?\n/).filter(Boolean)
+}
+
+/**
+ * Reads one ref such as "origin/main" per line, followed by a tab and, for a pointer such as "origin/HEAD", its target.
+ * Leaves out pointers, branches that exist locally, and those known to be deleted.
+ */
+export function parseRemoteBranches(
+  output: string,
+  remotes: string[],
+  localBranches: string[],
+  existing?: Map<string, Set<string>>,
+): Pick<BranchList, "remoteBranches" | "hasMoreRemote"> {
+  // Where file names ignore case, Git can't keep two branches that differ only in case.
+  const local = new Set(localBranches.map((branch) => branch.toLowerCase()))
+  // A remote's name can contain a slash, so try the longest first.
+  const byLength = [...remotes].sort((a, b) => b.length - a.length)
+  const found: RemoteBranch[] = []
+  for (const line of lines(output)) {
+    const [ref, pointer] = line.split("\t")
+    const remote = byLength.find((name) => ref.startsWith(`${name}/`))
+    if (pointer || !remote) continue
+    const branch = ref.slice(remote.length + 1)
+    const known = existing?.get(remote)
+    if (!local.has(branch.toLowerCase()) && (!known || known.has(branch))) found.push({ remote, branch })
+  }
+  return { remoteBranches: found.slice(0, MAX_BRANCHES), hasMoreRemote: found.length > MAX_BRANCHES }
+}
+
 export async function listBranches(cwd: string): Promise<BranchList> {
-  const [root, branches] = await Promise.all([
+  const refs = (format: string, prefix: string) => run("git", ["for-each-ref", "--sort=-committerdate", `--format=${format}`, prefix], cwd)
+  const [root, branches, remoteBranches, remotes] = await Promise.all([
     run("git", ["rev-parse", "--show-toplevel"], cwd),
-    run("git", ["for-each-ref", "--sort=-committerdate", "--format=%(HEAD)%(refname:lstrip=2)", "refs/heads"], cwd),
+    refs("%(HEAD)%(refname:lstrip=2)", "refs/heads"),
+    refs("%(refname:lstrip=2)%09%(symref)", "refs/remotes"),
+    run("git", ["remote"], cwd),
   ])
-  return { root: root.trim(), ...parseBranches(branches) }
+  const localBranches = lines(branches).map((line) => line.slice(1))
+  return {
+    root: root.trim(),
+    ...parseBranches(branches),
+    ...parseRemoteBranches(remoteBranches, lines(remotes), localBranches, existingBranches.get(cwd)),
+  }
 }
 
 /** Reads `git status --porcelain=v2 --branch`. It has no counts without a remote branch, or when that was deleted. */
@@ -42,18 +92,37 @@ export function parseBranchStatus(output: string): Omit<BranchStatus, "root"> {
   }
 }
 
-/**
- * Fetches only the current branch, into its remote-tracking branch. A plain `git fetch` follows the user's settings,
- * which can delete local tags or overwrite local branches. That must not happen in the background.
- */
+/** Fetches only the current branch, into its remote-tracking branch. */
 async function fetchUpstream(cwd: string): Promise<void> {
   const branch = await currentBranch(cwd)
   if (!branch) return
   const format = "--format=%(upstream:remotename)%09%(upstream:remoteref)%09%(upstream)"
   const [remote, source, target] = (await run("git", ["for-each-ref", format, `refs/heads/${branch}`], cwd)).trim().split("\t")
   if (!remote || !source || !target?.startsWith("refs/remotes/")) return
-  const flags = ["--quiet", "--no-tags", "--no-prune", "--no-recurse-submodules", "--no-write-fetch-head", "--no-auto-maintenance", "--refmap="]
-  await run("git", ["fetch", ...flags, "--", remote, `+${source}:${target}`], cwd)
+  await run("git", [...SAFE_FETCH, "--", remote, `+${source}:${target}`], cwd)
+}
+
+/** Fetches the branches of one remote that the user's settings fetch, but only into remote-tracking branches. */
+async function fetchRemote(cwd: string, remote: string): Promise<void> {
+  const configured = lines(await run("git", ["config", "--get-all", `remote.${remote}.fetch`], cwd))
+  const wanted = configured.filter((refspec) => refspec.includes(`:refs/remotes/${remote}/`))
+  const excluded = configured.filter((refspec) => refspec.startsWith("^"))
+  if (wanted.length) await run("git", [...SAFE_FETCH, "--", remote, ...wanted, ...excluded], cwd, undefined, FETCH_ALL_TIMEOUT_MS)
+}
+
+/** Without a connection, the list keeps showing what is known. */
+export async function fetchRemoteBranches(cwd: string): Promise<void> {
+  const remotes = lines(await run("git", ["remote"], cwd))
+  const existing = existingBranches.get(cwd) ?? new Map<string, Set<string>>()
+  existingBranches.set(cwd, existing)
+  await Promise.allSettled(
+    remotes.flatMap((remote) => [
+      fetchRemote(cwd, remote),
+      run("git", ["ls-remote", "--heads", "--", remote], cwd).then((output) => {
+        existing.set(remote, new Set(lines(output).map((line) => line.replace(/^.*\trefs\/heads\//, ""))))
+      }),
+    ]),
+  )
 }
 
 export async function fetchBranch(cwd: string): Promise<BranchStatus> {
@@ -131,8 +200,9 @@ async function updateFiles(cwd: string, target: string, args: string[]): Promise
   }
 }
 
-export async function switchBranch(cwd: string, branch: string): Promise<string[]> {
-  const ref = `refs/heads/${branch}`
+/** With `remote`, creates a local branch from the remote's one. Git does that last, so a refused switch leaves no branch behind. */
+export async function switchBranch(cwd: string, branch: string, remote?: string): Promise<string[]> {
+  const ref = remote ? `refs/remotes/${remote}/${branch}` : `refs/heads/${branch}`
   // Git would read a name such as "--force" as an option.
   if (branch.startsWith("-")) throw new GitPanelError("command_failed", `${branch} is not a valid branch name.`)
   await run("git", ["show-ref", "--verify", ref], cwd)
@@ -140,6 +210,8 @@ export async function switchBranch(cwd: string, branch: string): Promise<string[
     const lost = await run("git", ["rev-list", "--max-count=1", "HEAD", "--not", "--branches", "--tags", "--remotes"], cwd)
     if (lost.trim()) throw new GitPanelError("command_failed", "You have commits that aren't on any branch. Create a branch for them first, or they would be lost.")
   }
+  // `--create` fails if there is a local branch of that name, so it never overwrites one.
+  if (remote) return updateFiles(cwd, ref, ["switch", "--quiet", "--no-overwrite-ignore", "--create", branch, "--track", ref])
   // Without `--no-guess`, Git could create a branch from a remote one.
   return updateFiles(cwd, ref, ["switch", "--quiet", "--no-guess", "--no-overwrite-ignore", branch])
 }

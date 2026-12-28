@@ -54,19 +54,21 @@ export const GitPanelRpc = Rpc.define({
           branches: { type: "array" },
           current: { type: "string" },
           hasMore: { type: "boolean" },
+          remoteBranches: { type: "array" },
+          hasMoreRemote: { type: "boolean" },
         },
-        required: ["root", "branches", "hasMore"],
+        required: ["root", "branches", "hasMore", "remoteBranches", "hasMoreRemote"],
       },
       errors,
     },
     /**
-     * Switches to a local branch. Returns `{ blockedBy: string[] }`, the files with changes that Git would have
+     * Switches to a local branch. With `remote`, creates it first from that remote's branch. Returns `{ blockedBy: string[] }`, the files with changes that Git would have
      * to overwrite. When there are any, nothing was changed.
      */
     switchBranch: {
       input: {
         type: "object",
-        properties: { branch: { type: "string", minLength: 1 } },
+        properties: { branch: { type: "string", minLength: 1 }, remote: { type: "string", minLength: 1 } },
         required: ["branch"],
         additionalProperties: false,
       },
@@ -92,6 +94,8 @@ export const GitPanelRpc = Rpc.define({
       },
       errors,
     },
+    /** Brings the remote branches that `listBranches` returns up to date. Changes no files, tags or local branches. */
+    fetchRemoteBranches: { input: noData, output: noData, errors },
     /** Moves `branch` to the commits fetched last, if it is still checked out. Returns the same as `switchBranch`. */
     pullBranch: {
       input: {
