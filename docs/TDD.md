@@ -31,14 +31,14 @@
 8. **Merge**: Merge a PR with any method the repository allows, after a confirmation (see §6.6).
 9. **Links from the chat**: Open PR and Issue links of the session's repository in the panel instead of the browser (see §6.7).
 10. **PR status**: Mark a draft as ready for review, convert a PR to a draft, close it or reopen it (see §6.6).
-11. **Switch branches**: Switch the session's folder to another local branch, without ever discarding changes, and pull its new commits (see §6.8).
+11. **Switch branches**: Switch the session's folder to another local or remote branch, without ever discarding changes, and pull its new commits (see §6.8).
 
 ### 1.2 Non-Goals
 Don't add these without an agreed issue.
 - **Split diff mode**: the panel shows a **unified diff only** (`ui.diffView({ diff, mode: "unified" })`), which fits comfortably in a 420pt side panel without requiring a separate file picker or widening the panel via `isWide`.
 - Fork repo switcher (the panel uses `gh repo set-default` / `upstream`).
 - Other write operations on GitHub: replying to a line of code, submitting reviews or approvals, editing or deleting review summaries and inline comments, editing titles or descriptions, closing or reopening issues, and creating issues.
-- Other Git operations: creating, deleting, renaming or merging branches, checking out remote branches or a PR, a UI for stashing, and a commit graph.
+- Other Git operations: creating branches from scratch, deleting, renaming or merging them, checking out a PR, a UI for stashing, and a commit graph.
 - Merge extras: auto-merge, admin override, and editing the commit message.
 - Commenting on diff lines and sending those comments to OpenCode. Desktop's `Comments.Add` can attach a line comment to the composer, but `ui.diffView` offers no way to pick a line in a diff made with `Diff.FromPatch`. Revisit when Desktop adds that, rather than building our own diff view.
 - Cross-repository global inbox across unrelated projects.
@@ -142,9 +142,10 @@ RPC ID: **`"git-panel"`**
 | --- | --- | --- | --- |
 | `getRemotes` | `{}` | `{ names }` | The lower-case `owner/name` of each Git remote, read without a network call. Only used for links (see §6.7). |
 | `listPullRequests` | `{ state, search?, force? }` | `PullRequestList` (`repo`, `items`, `hasMore`) | `state` is `open`, `closed`, `merged` or `all`. Returns up to 20, newest first, because load time grows with the number fetched. `force` looks the repository up again. |
-| `listBranches` | `{}` | `BranchList` (`root`, `branches`, `current?`, `hasMore`) | Up to 20 local branches: the current one, then those with the newest commits. `root` is the top folder of the working tree. |
-| `switchBranch` | `{ branch }` | `{ blockedBy }` | `blockedBy` holds the files whose changes Git would have to overwrite. When there are any, nothing was changed. |
+| `listBranches` | `{}` | `BranchList` (`root`, `branches`, `current?`, `hasMore`, `remoteBranches`, `hasMoreRemote`) | Up to 20 local branches: the current one, then those with the newest commits. Also up to 20 remote ones (`remote`, `branch`) that have no local branch. `root` is the top folder of the working tree. |
+| `switchBranch` | `{ branch, remote? }` | `{ blockedBy }` | With `remote`, creates the local branch from that remote's one. `blockedBy` holds the files whose changes Git would have to overwrite. When there are any, nothing was changed. |
 | `fetchBranch` | `{}` | `BranchStatus` (`root`, `branch?`, `ahead`, `behind`) | Fetches the current branch, then compares it with its remote branch. If the fetch fails, it compares with the last one. |
+| `fetchRemoteBranches` | `{}` | `{}` | Fetches the branches of every remote, and asks which still exist. |
 | `pullBranch` | `{ branch }` | `{ blockedBy }` | Fast-forwards to the commits fetched last, if `branch` is still checked out. `blockedBy` is as in `switchBranch`. |
 | `getBranchPullRequest` | `{}` | `{ pullRequest? }` | The current branch's open pull request (`branch`, `number`, `title`, `url`). Empty when there is none, or on a detached HEAD. |
 | `getPullRequest` | `{ number }` | `{ detail: PullRequestDetail }` | Description, check counts, failed checks, changed files and all comments. |
@@ -223,7 +224,8 @@ Also:
 ### 5.5 Caching & Timeouts
 - Only the repo lookup is cached (5 minutes), because every call needs it and it takes longer than loading a list. **Refresh** skips the cache.
 - The GUI keeps loaded lists in memory. Coming back to a list older than 30 seconds, or after changing something on GitHub, reloads it while the old one stays on screen.
-- Each command has a 25-second timeout, and each RPC call 90 seconds, as one call can run several commands in a row. Switching and pulling are never stopped, as that would leave files of both versions. After 90 seconds the panel reports an error, but Git still finishes.
+- Fetching all remote branches has 80 seconds, as nobody waits for it. Which of them still exist is kept in memory for each folder.
+- Each other command has a 25-second timeout, and each RPC call 90 seconds, as one call can run several commands in a row. Switching and pulling are never stopped, as that would leave files of both versions. After 90 seconds the panel reports an error, but Git still finishes.
 - A response that arrives after a newer request, or after the user moved on, is dropped.
 
 ---
@@ -339,6 +341,8 @@ One button between **Review in OpenCode** and **Open in Browser** merges the PR 
 
 ### 6.8 Switching & Pulling Branches
 - **Menu**: the branch button in the header lists the local branches from `listBranches`, read each time it opens. On a detached HEAD the button says "No branch" and still works.
+- **Remote branches**: a submenu, left out when it would be empty. It hides pointers such as `origin/HEAD`, and branches whose name exists locally in any case. Branches deleted on the remote are hidden with `git ls-remote` instead of pruned, as pruning can remove the last reference to someone's commits.
+- **Switching to a remote branch**: `git switch --no-overwrite-ignore --create <branch> --track <ref>`, behind the same checks. Git creates the branch last, so a refused switch leaves none behind, and it fails if the name is taken.
 - **Switching**: `git switch --no-guess --no-overwrite-ignore <branch>` in `src/providers/git.ts`. Never `--force`, `--discard-changes` or `--merge`, and the panel never stashes.
 - **Uncommitted changes**: Git keeps them if they don't clash with the other branch. Otherwise it refuses, and a dialog names the files (up to 10).
 - **Safety**: nothing the user made may be lost, and when a check fails or can't run, nothing changes. Git's own checks trust its index, file times and settings, so `filesAtRisk` first compares the contents of every file that would be replaced or deleted. Both switching and pulling use it, through `updateFiles`. Keep any new command that changes files behind it.
@@ -353,14 +357,14 @@ One button between **Review in OpenCode** and **Open in Browser** merges the PR 
   | A merge, rebase or cherry-pick in progress | Refused |
   | Files in submodules | Left alone with `submodule.recurse=false` |
   | Settings that add options, such as `--squash` or autostash | Turned off by name |
-  | A background fetch that deletes tags or overwrites branches | `fetchUpstream` only updates the current branch's remote-tracking branch |
+  | A background fetch that deletes tags or overwrites branches | `SAFE_FETCH` ignores those settings. `fetchUpstream` and `fetchRemote` only pass refspecs that write to remote-tracking branches. |
 
   What can't be prevented: another program that writes a file in the moment between the check and Git replacing it, or an editor that later saves a file it still has open.
 - **Ask OpenCode**: a button in that dialog adds a prompt to commit or stash the changes. As with notes (§6.4), it is never sent, and never replaces text the user typed.
 - **Working sessions**: switching and pulling are blocked while a session in the same working tree is busy or waiting for an answer, as its files would change. `Sessions.List()` gives the sessions, matched by folder with `isInFolder`. The branch menu doesn't open then, and a session that starts while it is open still blocks the switch. Terminals and other tools can't be detected.
 - **Other refusals**, such as a branch open in another worktree or an unfinished merge, show Git's own message.
 - **Afterwards**: the branch name changes and the list reloads quietly, with the shortcut to the branch's PR. An open item stays open.
-- **New commits**: opening the panel, **Refresh** and switching fetch the current branch in the background, which changes no files. Git and its credential manager may not ask for a password (`GIT_TERMINAL_PROMPT`, `GCM_INTERACTIVE`), so the fetch fails quietly instead.
+- **New commits**: opening the panel, **Refresh** and switching fetch the current branch in the background, which changes no files. The first two then fetch all branches that the user's settings fetch, for the submenu. Git and its credential manager may not ask for a password (`GIT_TERMINAL_PROMPT`, `GCM_INTERACTIVE`), so the fetch fails quietly instead.
 
   | Branch | Shown after the branch button |
   | --- | --- |

@@ -3,7 +3,17 @@ import { mkdir, mkdtemp, readFile, rm, stat, utimes, writeFile } from "node:fs/p
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { run } from "../src/providers/exec"
-import { fetchBranch, listBranches, overwrittenFiles, parseBranchStatus, parseBranches, pullBranch, switchBranch } from "../src/providers/git"
+import {
+  fetchBranch,
+  fetchRemoteBranches,
+  listBranches,
+  overwrittenFiles,
+  parseBranchStatus,
+  parseBranches,
+  parseRemoteBranches,
+  pullBranch,
+  switchBranch,
+} from "../src/providers/git"
 
 // These run many Git commands, which start slowly on Windows.
 setDefaultTimeout(30_000)
@@ -21,6 +31,17 @@ test("parseBranches puts the current branch first and limits the list", () => {
   expect(many).toMatchObject({ current: "old", hasMore: true })
   expect(many.branches).toHaveLength(20)
   expect(many.branches[0]).toBe("old")
+})
+
+test("parseRemoteBranches leaves out pointers, local and deleted branches", () => {
+  const output = "origin/new\t\norigin/HEAD\trefs/remotes/origin/main\norigin/main\t\norigin/old\t\nteam/a/new\t\npr/1\t\n"
+  expect(parseRemoteBranches(output, ["origin", "team", "team/a"], ["Main"], new Map([["origin", new Set(["main", "new"])]]))).toEqual({
+    remoteBranches: [{ remote: "origin", branch: "new" }, { remote: "team/a", branch: "new" }],
+    hasMoreRemote: false,
+  })
+  const many = parseRemoteBranches(Array.from({ length: 21 }, (_, i) => `origin/b${i}\t\n`).join(""), ["origin"], [])
+  expect(many.remoteBranches).toHaveLength(20)
+  expect(many.hasMoreRemote).toBe(true)
 })
 
 test("parseBranchStatus copes without a remote branch or a branch", () => {
@@ -253,5 +274,73 @@ describe("never loses work", () => {
     expect(await fetchBranch(repo)).toMatchObject({ branch: "main", ahead: 0, behind: 1 })
     expect(await git("tag")).toContain("mine")
     expect(await git("branch")).toContain("other")
+  })
+})
+
+describe("remote branches", () => {
+  let folder = ""
+  let mine = ""
+  let theirs = ""
+  const git = (cwd: string, ...args: string[]) =>
+    run("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", ...args], cwd)
+  const push = async (branch: string, text: string) => {
+    await git(theirs, "switch", "-C", branch, "main")
+    await writeFile(join(theirs, "a.txt"), text)
+    await git(theirs, "commit", "-am", branch)
+    await git(theirs, "push", "-u", "origin", branch)
+  }
+
+  beforeAll(async () => {
+    folder = await mkdtemp(join(tmpdir(), "git-panel-"))
+    mine = join(folder, "mine")
+    theirs = join(folder, "theirs")
+    await git(folder, "init", "--bare", "-b", "main", "remote.git")
+    await git(folder, "clone", "remote.git", "theirs")
+    await git(theirs, "switch", "-C", "main")
+    await writeFile(join(theirs, "a.txt"), "main")
+    await git(theirs, "add", ".")
+    await git(theirs, "commit", "-m", "1")
+    await git(theirs, "push", "-u", "origin", "main")
+    await push("deleted", "deleted")
+    await git(folder, "clone", "remote.git", "mine")
+    await git(theirs, "push", "origin", "--delete", "deleted")
+    await push("feature/new", "new")
+  })
+
+  afterAll(() => rm(folder, { recursive: true, force: true }))
+
+  test("fetching finds new and deleted ones, and touches nothing local", async () => {
+    await git(mine, "tag", "mine")
+    await git(mine, "branch", "mine")
+    await git(mine, "config", "fetch.prune", "true")
+    await git(mine, "config", "fetch.pruneTags", "true")
+    await git(mine, "config", "--add", "remote.origin.fetch", "+refs/heads/*:refs/heads/*")
+    expect((await listBranches(mine)).remoteBranches).toEqual([{ remote: "origin", branch: "deleted" }])
+    await fetchRemoteBranches(mine)
+    expect((await listBranches(mine)).remoteBranches).toEqual([{ remote: "origin", branch: "feature/new" }])
+    expect(await git(mine, "tag")).toContain("mine")
+    expect((await listBranches(mine)).branches.sort()).toEqual(["main", "mine"])
+    // Hidden, but its commits are still there.
+    expect(await git(mine, "branch", "-r")).toContain("origin/deleted")
+  })
+
+  test("a blocked switch creates no branch", async () => {
+    await writeFile(join(mine, "a.txt"), "mine")
+    expect(await switchBranch(mine, "feature/new", "origin")).toEqual(["a.txt"])
+    expect(await readFile(join(mine, "a.txt"), "utf8")).toBe("mine")
+    expect((await listBranches(mine)).branches).not.toContain("feature/new")
+    await git(mine, "checkout", "--", ".")
+  })
+
+  test("switching creates a branch that tracks the remote one, and never overwrites a local one", async () => {
+    expect(await switchBranch(mine, "feature/new", "origin")).toEqual([])
+    expect(await readFile(join(mine, "a.txt"), "utf8")).toBe("new")
+    expect(await listBranches(mine)).toMatchObject({ current: "feature/new", remoteBranches: [] })
+    expect((await git(mine, "rev-parse", "--abbrev-ref", "@{upstream}")).trim()).toBe("origin/feature/new")
+    await git(mine, "commit", "--allow-empty", "-m", "mine")
+    const before = await git(mine, "rev-parse", "feature/new")
+    await git(mine, "switch", "main")
+    await expect(switchBranch(mine, "feature/new", "origin")).rejects.toThrow("already exists")
+    expect(await git(mine, "rev-parse", "feature/new")).toBe(before)
   })
 })

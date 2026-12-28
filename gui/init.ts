@@ -186,15 +186,21 @@ export default plugin.defineWindow((ctx) => {
     })
   }
 
-  /** Fetches, to see if there are commits to pull. When that fails there is just no button. */
-  function loadBranchStatus(directory: string, state: DirectoryState) {
+  /**
+   * Fetches the current branch, to see if there are commits to pull. When that fails there is just no button.
+   * With `remotes`, then also fetches the other branches, for the next time the list of branches opens.
+   */
+  function loadBranchStatus(directory: string, state: DirectoryState, { remotes = false } = {}) {
     const load = {}
     state.statusLoad = load
     task.spawn(async () => {
       const result = await call<BranchStatus>(directory, "fetchBranch", {})
-      if (state.statusLoad !== load) return
-      state.branchStatus = result.tag === "ready" ? result.value : undefined
-      changed.Fire()
+      if (state.statusLoad === load) {
+        state.branchStatus = result.tag === "ready" ? result.value : undefined
+        changed.Fire()
+      }
+      // One after the other, as two fetches can't update the same branch at once.
+      if (remotes) await call(directory, "fetchRemoteBranches", {})
     })
   }
 
@@ -372,7 +378,7 @@ export default plugin.defineWindow((ctx) => {
       issueSearch: "",
     }
     states.set(directory, state)
-    loadBranchStatus(directory, state)
+    loadBranchStatus(directory, state, { remotes: true })
     if (list) loadBranchPullRequest(directory, state)
     else loadList(directory, state)
     return state
@@ -475,7 +481,9 @@ export default plugin.defineWindow((ctx) => {
     const list = await branchCall<BranchList>(directory, "listBranches", {})
     if (list.tag === "error") Toast.Error("Could not list the branches", list.message)
     if (list.tag !== "ready") return
-    const { root, branches, current, hasMore } = list.value
+    const { root, branches, current, hasMore, hasMoreRemote } = list.value
+    // A branch name can't contain a colon, so these can't be mistaken for a local branch.
+    const remoteBranches = list.value.remoteBranches.map((item) => ({ ...item, id: `remote:${item.remote}/${item.branch}` }))
     if (isAgentActive(directory, root, "Can't switch branches now")) return
     const picked = await Menu.OpenAsync({
       anchorKey: BRANCH_MENU,
@@ -485,9 +493,23 @@ export default plugin.defineWindow((ctx) => {
         ...branches.map((branch) => ({ id: branch, title: branch, checked: branch === current })),
         ...(branches.length ? [] : [{ title: "No local branches", enabled: false }]),
         ...(hasMore ? [{ title: `Only ${branches.length} branches are shown`, enabled: false }] : []),
+        ...(remoteBranches.length
+          ? [
+              { kind: "separator" } as const,
+              {
+                title: "Remote branches",
+                children: [
+                  ...remoteBranches.map(({ id, remote, branch }) => ({ id, title: `${remote}/${branch}` })),
+                  ...(hasMoreRemote ? [{ title: `Only ${remoteBranches.length} branches are shown`, enabled: false }] : []),
+                ],
+              },
+            ]
+          : []),
       ],
     })
-    if (picked && picked !== current && branches.includes(picked)) await switchBranch(directory, state, root, picked)
+    const remoteBranch = remoteBranches.find(({ id }) => id === picked)
+    if (remoteBranch) await switchBranch(directory, state, root, remoteBranch.branch, remoteBranch.remote)
+    else if (picked && picked !== current && branches.includes(picked)) await switchBranch(directory, state, root, picked)
   }
 
   /** Whether an agent works in this folder, as its files would change underneath it. Says so if there is one. */
@@ -501,10 +523,11 @@ export default plugin.defineWindow((ctx) => {
     return active !== undefined
   }
 
-  async function switchBranch(directory: string, state: DirectoryState, root: string, branch: string) {
+  /** With `remote`, creates the local branch from the remote's one. */
+  async function switchBranch(directory: string, state: DirectoryState, root: string, branch: string, remote?: string) {
     // A pull can start while the list of branches is open.
     if (switching.has(directory) || isAgentActive(directory, root, "Can't switch branches now")) return
-    const result = await branchCall<{ blockedBy: string[] }>(directory, "switchBranch", { branch })
+    const result = await branchCall<{ blockedBy: string[] }>(directory, "switchBranch", remote ? { branch, remote } : { branch })
     if (result.tag === "error") Toast.Error(`Could not switch to ${branch}`, result.message)
     if (result.tag !== "ready") return
     const { blockedBy } = result.value
@@ -997,7 +1020,7 @@ export default plugin.defineWindow((ctx) => {
 
   /** Always reloads the list too, as that also looks up the repository again. Behind an open item it does so quietly. */
   function refresh(directory: string, state: DirectoryState) {
-    loadBranchStatus(directory, state)
+    loadBranchStatus(directory, state, { remotes: true })
     const { selectedIssue, selected } = state
     const hasItem = Boolean(selectedIssue ?? selected)
     if (selectedIssue) loadIssue(directory, state, selectedIssue.number)

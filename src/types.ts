@@ -121,6 +121,12 @@ export interface BranchPullRequest {
   url: string
 }
 
+/** A branch on a remote, such as "new-widgets" on "origin". */
+export interface RemoteBranch {
+  remote: string
+  branch: string
+}
+
 export interface BranchList {
   /** The top folder of the working tree. */
   root: string
@@ -130,6 +136,10 @@ export interface BranchList {
   current?: string
   /** There are older ones that are not in `branches`. */
   hasMore: boolean
+  /** Branches of the remotes without a local branch of that name, the ones with the newest commits first. */
+  remoteBranches: RemoteBranch[]
+  /** There are older ones that are not in `remoteBranches`. */
+  hasMoreRemote: boolean
 }
 
 /** How the checked-out branch compares with its remote branch. Both counts are 0 when it has none. */
