@@ -172,9 +172,24 @@ export function actionChoices(pr: PullRequestDetail, mergeMethods: MergeMethod[]
   return { main, methods: [], statuses }
 }
 
+export function hasConflicts(pr: PullRequestDetail): boolean {
+  return pr.state === "OPEN" && (pr.mergeable === "CONFLICTING" || pr.mergeState === "DIRTY")
+}
+
+/**
+ * Asks to resolve a pull request's conflicts, or nothing if that can't be done here: the agent needs the pull request's
+ * branch, so it must be the one checked out. Someone who can't change the pull request likely can't push to it either.
+ */
+export function conflictPrompt(pr: PullRequestDetail, repo: RepoInfo, checkedOut?: BranchPullRequest): string | undefined {
+  if (!hasConflicts(pr) || !pr.statusActions.length) return
+  if (checkedOut?.number !== pr.number || !isBranchOf(checkedOut, repo)) return
+  // The local copy of the base branch can be old, and on a fork it can be another repository's.
+  return `Merge the latest \`${pr.baseRefName}\` of ${repo.nameWithOwner} into \`${checkedOut.branch}\` and resolve the conflicts of pull request #${pr.number}. Show me the result before pushing.`
+}
+
 /** Why GitHub would refuse to merge a pull request that is ready for review, or nothing if it can be merged. */
 export function mergeBlocker(pr: PullRequestDetail): string | undefined {
-  if (pr.mergeable === "CONFLICTING" || pr.mergeState === "DIRTY") return "Has conflicts"
+  if (hasConflicts(pr)) return "Has conflicts"
   if (pr.mergeState === "BEHIND") return "Branch is out of date"
   if (pr.mergeState === "BLOCKED") return "Blocked by required reviews or checks"
   if (pr.mergeable === "UNKNOWN" || pr.mergeState === "UNKNOWN") return "GitHub is still checking. Refresh in a moment."

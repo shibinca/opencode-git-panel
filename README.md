@@ -17,7 +17,7 @@ An **OpenCode V2 Desktop** side panel for your repository's GitHub **pull reques
 - **Issues**: list open, closed or all, and read descriptions, assignees, labels and comments.
 - **Search**: find pull requests and issues of any age in the repository, with GitHub's search terms such as `author:` and `label:`.
 - **Comments**: add comments to pull requests and issues, and edit or delete your own.
-- **Merge**: merge commit, squash or rebase, as the repository allows, after a confirmation.
+- **Merge**: merge commit, squash or rebase, as the repository allows, after a confirmation. If your current branch's pull request has conflicts, **Resolve with OpenCode** suggests a prompt to fix them.
 - **Change status**: mark a draft as ready for review, convert a pull request to a draft, close it or reopen it.
 - **Links from the chat**: clicking a link to a pull request or issue of the session's repository opens it in the panel. Middle-click opens the browser instead.
 - **Send to OpenCode**: attach a pull request or issue to the composer as context marked untrusted, with a suggested prompt. For a pull request, that includes its failed checks. It is never sent for you.
