@@ -369,7 +369,7 @@ type HeaderProps = {
 function detailHeader(
   view: View,
   item: { number: number; title: string; url: string; labels: string[] },
-  content: { badges: (UiNode | null)[]; info: string; actionButton?: UiNode | null; note?: string; noteButton?: UiNode | null; sendLabel: string; tabs?: UiNode },
+  content: { badges: (UiNode | null)[]; info: string; actionButton?: UiNode | null; note?: string; noteColor?: Color; noteButton?: UiNode | null; sendLabel: string; tabs?: UiNode },
   props: HeaderProps,
 ): UiNode {
   return ui.col({ w: "full", px: 16, pb: 8, gap: 10 }, [
@@ -392,7 +392,7 @@ function detailHeader(
     ]),
     content.note
       ? ui.row({ w: "full", gap: 8, wrap: true, align: "center" }, [
-          ui.text(content.note, { size: 12, color: "text-weak", wrap: true }),
+          ui.text(content.note, { size: 12, color: content.noteColor ?? "text-weak", wrap: true }),
           content.noteButton ?? null,
         ])
       : null,
@@ -476,6 +476,8 @@ export function pullRequestHeader(
       actionButton: action ? actionButton(view, { ...action, blocked: blocker !== undefined }) : null,
       // A draft, or a pull request the user can't merge, has no blocker but can have conflicts.
       note: blocker ? `Can't merge: ${blocker}` : onResolve && `Has conflicts with ${pr.baseRefName}`,
+      // Like the badge. Other reasons, such as running checks, are less serious.
+      noteColor: hasConflicts(pr) ? "status-danger" : undefined,
       noteButton: onResolve ? ui.button({ text: "Resolve with OpenCode", variant: "outline", size: "small", onPress: view.Handler(onResolve) }) : null,
       sendLabel: "Review in OpenCode",
       tabs: ui.tabs({
