@@ -412,6 +412,9 @@ describe("creating branches", () => {
     // The other remote has no such branch, so picking it would fail.
     await git(folder, "init", "--bare", "me.git")
     await git(mine, "remote", "add", "fork", "../me.git")
+    // Only where a remote fetches from counts, not where it pushes to.
+    await git(mine, "remote", "set-url", "--push", "origin", "no_push")
+    await git(mine, "remote", "set-url", "--push", "fork", "../acme/widgets.git")
     expect(await createBranch(mine, "next", { from: "latest", repository, branch: "main" })).toEqual([])
     expect(await git(mine, "rev-parse", "HEAD")).toBe(await git(theirs, "rev-parse", "main"))
     expect(await readFile(join(mine, "a.txt"), "utf8")).toBe("new")

@@ -222,7 +222,7 @@ export async function switchBranch(cwd: string, branch: string, remote?: string)
 }
 
 async function checkNewName(cwd: string, name: string): Promise<void> {
-  const valid = !name.startsWith("-") && (await run("git", ["check-ref-format", `refs/heads/${name}`], cwd).then(() => true, () => false))
+  const valid = name !== "HEAD" && !name.startsWith("-") && (await run("git", ["check-ref-format", `refs/heads/${name}`], cwd).then(() => true, () => false))
   if (!valid) throw new GitPanelError("command_failed", `"${name}" is not a valid branch name. Use letters, numbers, "-" and "/", without spaces.`)
   // Where file names ignore case, a second branch that differs only in case could hide the first.
   const branches = lines(await run("git", ["for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads"], cwd))
@@ -233,7 +233,9 @@ async function checkNewName(cwd: string, name: string): Promise<void> {
 /** Fetches a branch of a GitHub repository and returns its newest commit. */
 async function fetchLatest(cwd: string, repository: string, branch: string): Promise<string> {
   const output = await run("git", ["remote", "-v"], cwd)
-  const remotes = [...new Map(lines(output).map((line) => [line.split("\t")[0], line])).entries()]
+  // A remote can push to another repository than it fetches from.
+  const fetchLines = lines(output).filter((line) => line.includes(" (fetch)"))
+  const remotes = fetchLines.map((line) => [line.split("\t")[0], line])
   // A renamed repository can still have its old name here, but a single remote can only be that one.
   const remote = remotes.length === 1 ? remotes[0] : remotes.find(([, line]) => parseRemotes(line).includes(repository.toLowerCase()))
   if (!remote) throw new GitPanelError("command_failed", `No Git remote of this folder points to ${repository}.`)
