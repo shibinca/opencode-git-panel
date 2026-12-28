@@ -12,7 +12,6 @@ import type {
   PullRequestDetail,
   PullRequestDiff,
   PullRequestFilter,
-  PullRequestForm,
   PullRequestList,
   RepoInfo,
   StatusAction,
@@ -21,8 +20,8 @@ import type { ActionChoices, DetailTab, ItemLink, PullRequestAction, Section } f
 import { actionChoices, conflictPrompt, excerpt, isBranchOf, isInFolder, isInRepo, issueNote, isWebUrl, parseItemUrl, pullRequestNote } from "./format"
 import {
   ACTION_MENU,
-  BASE_MENU,
   BRANCH_MENU,
+  CREATE_MENU,
   ISSUE_FILTERS,
   MERGE_LABELS,
   PULL_REQUEST_FILTERS,
@@ -36,7 +35,6 @@ import {
   issueHeader,
   issueList,
   message,
-  newPullRequest,
   pullRequestHeader,
   pullRequestList,
   pullRequestSummary,
@@ -62,22 +60,6 @@ type Selected = {
 
 type SelectedIssue = Pick<Selected, "number" | "showComments" | "editing" | "fetches"> & { detail: Load<IssueDetail> }
 
-/** A pull request that the user is writing. */
-type NewForm = {
-  info: Load<PullRequestForm>
-  /** The latest load of `info`. An older one drops its result. */
-  load?: object
-  /** Out of date while the form is on screen, as the editors then hold the text. */
-  title: string
-  body: string
-  /** The suggested texts were filled in. */
-  filled?: boolean
-  isDraft: boolean
-  creating?: boolean
-  /** Why the last try failed. */
-  problem?: string
-}
-
 type ListLoad = { time: number; pending: boolean }
 
 type DirectoryState = {
@@ -95,10 +77,6 @@ type DirectoryState = {
   createFrom?: string
   /** The latest lookup of these two. An older one drops its result. */
   branchLoad?: object
-  /** What the user wrote for a new pull request, for each branch. */
-  forms: Map<string, NewForm>
-  /** The branch whose form is open. */
-  openForm?: string
   /** How the current branch compares with its remote branch. */
   branchStatus?: BranchStatus
   /** The latest fetch of it. An older one drops its result. */
@@ -132,7 +110,7 @@ const STALE_MS = 30_000
 const RPC_TIMEOUT_SECONDS = 90
 
 // A push first runs the user's own hooks, and the server gives it 5 minutes.
-const CREATE_TIMEOUT_SECONDS = 7 * 60
+const PUSH_TIMEOUT_SECONDS = 6 * 60
 
 const MAX_BLOCKING_FILES = 10
 // Menu items. A branch name can't contain a colon.
@@ -185,10 +163,6 @@ export default plugin.defineWindow((ctx) => {
   const commentEditor = ctx.CreateEditor()
   const drafts = new Map<string, string>()
   let activeDraft = ""
-  /** The form for a new pull request. As with comments, the editors hold one form at a time. */
-  const titleEditor = ctx.CreateEditor()
-  const bodyEditor = ctx.CreateEditor()
-  let shownForm: NewForm | undefined
   /** Drafts, comments, merges and status changes on their way to GitHub. */
   const posting = new Set<string>()
   /** Folders where the branches are being read, switched, pulled or pushed. */
@@ -415,7 +389,6 @@ export default plugin.defineWindow((ctx) => {
       listLoad: list && { time: Date.now(), pending: false },
       issueFilter: "open",
       issueSearch: "",
-      forms: new Map(),
     }
     states.set(directory, state)
     loadBranchStatus(directory, state, { remotes: true })
@@ -618,8 +591,6 @@ export default plugin.defineWindow((ctx) => {
   }
 
   function showSwitched(directory: string, state: DirectoryState, branch: string) {
-    // What the user wrote is kept for when they come back to the branch.
-    state.openForm = undefined
     state.branchStatus = undefined
     loadBranchStatus(directory, state)
     if (state.repo) state.repo = { ...state.repo, currentBranch: branch }
@@ -646,6 +617,37 @@ export default plugin.defineWindow((ctx) => {
     Toast.Success(`Pulled ${behind} new ${behind === 1 ? "commit" : "commits"} into ${branch}`)
   }
 
+  /** OpenCode or GitHub's own page creates the pull request, so the panel needs no form. */
+  async function chooseCreate(directory: string, state: DirectoryState, repo: RepoInfo, branch: string) {
+    const picked = await Menu.OpenAsync({
+      anchorKey: CREATE_MENU,
+      label: "Create pull request",
+      items: [
+        { id: "opencode", title: "Create with OpenCode" },
+        { id: "github", title: "Push and create on GitHub" },
+      ],
+    })
+    if (picked === "opencode")
+      askOpenCode(
+        `Commit any changes on \`${branch}\`, push it and create a pull request into \`${repo.defaultBranch}\` of ${repo.nameWithOwner}. Show me the title and description before creating it.`,
+      )
+    if (picked === "github") await pushAndCreate(directory, state, branch)
+  }
+
+  async function pushAndCreate(directory: string, state: DirectoryState, branch: string) {
+    if (switching.has(directory) || isAgentActive(directory, state.branchStatus?.root ?? directory, "Can't push now")) return
+    const result = await branchCall<{ url: string; uncommittedFiles: number }>(directory, "pushBranch", { branch }, PUSH_TIMEOUT_SECONDS)
+    if (result.tag === "error") Toast.Error(`Could not push ${branch}`, result.message)
+    if (result.tag !== "ready") return
+    const { url, uncommittedFiles } = result.value
+    openUrl(url)
+    if (uncommittedFiles)
+      Toast.Info(`Pushed ${branch} without your uncommitted changes`, `${uncommittedFiles} ${uncommittedFiles === 1 ? "file is" : "files are"} not in the pull request yet.`)
+    // Look for the new pull request on the next visit.
+    if (state.listLoad) state.listLoad.time = 0
+    loadBranchStatus(directory, state)
+  }
+
   /** Says which changes are in the way. OpenCode can help, but the user edits and sends the prompt. */
   async function offerHelp(title: string, files: string[], prompt: string) {
     const hidden = files.length - MAX_BLOCKING_FILES
@@ -663,85 +665,6 @@ export default plugin.defineWindow((ctx) => {
     if (!Composer.Active()) Toast.Error("Could not add the prompt", "Open a session with a composer first.")
     else if (!suggestPrompt(prompt))
       Toast.Info("The composer already has text", "Send or clear it, then try again.")
-  }
-
-  /** Reads the branch for its form: when it opens, on Refresh, or with another `base`. */
-  function loadForm(directory: string, state: DirectoryState, branch: string, form: NewForm, base?: string) {
-    if (form.creating) return
-    base ??= form.info.tag === "ready" ? form.info.value.base : undefined
-    const load = {}
-    form.load = load
-    if (form.info.tag === "error") form.info = { tag: "loading" }
-    changed.Fire()
-    task.spawn(async () => {
-      const result = await call<{ form: PullRequestForm }>(directory, "getPullRequestForm", base ? { base } : {})
-      if (form.load !== load) return
-      form.load = undefined
-      // Switched outside the panel. The text must not end up on another branch.
-      if (result.tag === "ready" && result.value.form.branch !== branch) {
-        if (state.openForm === branch) state.openForm = undefined
-        Toast.Info(`${branch} is no longer checked out`, "Your text is kept for when you switch back.")
-        loadList(directory, state, { quiet: state.list.tag === "ready" })
-      } else if (result.tag === "ready") {
-        form.info = { tag: "ready", value: result.value.form }
-        if (!form.filled) Object.assign(form, { filled: true, title: result.value.form.title, body: result.value.form.body })
-      } else if (form.info.tag !== "ready") form.info = result
-      else if (result.tag === "error") Toast.Error("Could not update the form", result.message)
-      changed.Fire()
-    })
-  }
-
-  function openForm(directory: string, state: DirectoryState, branch: string) {
-    const form: NewForm = state.forms.get(branch) ?? { info: { tag: "loading" }, title: "", body: "", isDraft: false }
-    state.forms.set(branch, form)
-    state.openForm = branch
-    loadForm(directory, state, branch, form)
-  }
-
-  /** Puts a form's text in the editors and keeps the previous one. */
-  function showForm(form: NewForm) {
-    if (shownForm === form) return
-    if (shownForm) Object.assign(shownForm, { title: titleEditor.Text(), body: bodyEditor.Text() })
-    shownForm = form
-    titleEditor.SetText(form.title)
-    bodyEditor.SetText(form.body)
-  }
-
-  async function chooseBase(directory: string, state: DirectoryState, form: NewForm, { branch, base, bases }: PullRequestForm) {
-    const picked = await Menu.OpenAsync({
-      anchorKey: BASE_MENU,
-      label: "Base branch",
-      items: bases.map((name) => ({ id: name, title: name, checked: name === base })),
-    })
-    if (picked && picked !== base && bases.includes(picked)) loadForm(directory, state, branch, form, picked)
-  }
-
-  /** Pushes the branch and creates its pull request. When that fails, the form stays as it is. */
-  async function submitForm(directory: string, state: DirectoryState, form: NewForm, { root, branch, base }: PullRequestForm) {
-    const title = titleEditor.Text().trim()
-    // The base may be changing, so what is on screen isn't what would be created.
-    if (!title || form.load || switching.has(directory)) return
-    if (isAgentActive(directory, root, "Can't create the pull request now")) return
-    form.creating = true
-    form.problem = undefined
-    const input = { branch, base, title, body: bodyEditor.Text().trimEnd(), isDraft: form.isDraft }
-    const result = await branchCall<{ number: number }>(directory, "createPullRequest", input, CREATE_TIMEOUT_SECONDS)
-    form.creating = false
-    if (result.tag === "ready") {
-      const { number } = result.value
-      state.forms.delete(branch)
-      const isOpen = state.openForm === branch && !state.selected && !state.selectedIssue
-      if (state.openForm === branch) state.openForm = undefined
-      if (state.createFrom === branch) state.createFrom = undefined
-      if (isOpen) loadDetail(directory, state, number)
-      loadList(directory, state, { quiet: state.list.tag === "ready" })
-      loadBranchStatus(directory, state)
-      Toast.Success(`Created pull request #${number}`)
-    } else if (result.tag === "error") {
-      form.problem = result.message
-      if (state.openForm !== branch) Toast.Error("Could not create the pull request", result.message)
-    }
-    changed.Fire()
   }
 
   function attachPullRequest(repo: RepoInfo, pr: PullRequestDetail) {
@@ -1097,7 +1020,9 @@ export default plugin.defineWindow((ctx) => {
         changed.Fire()
       }),
       repo && branchPullRequest && isBranchOf(branchPullRequest, repo) ? branchShortcut(view, branchPullRequest, onSelect) : null,
-      createFrom && createFrom === repo?.currentBranch ? createShortcut(view, createFrom, () => openForm(directory, state, createFrom)) : null,
+      repo && createFrom && createFrom === repo.currentBranch
+        ? createShortcut(view, createFrom, () => chooseCreate(directory, state, repo, createFrom))
+        : null,
       list.tag === "loading" ? message("Loading pull requests…") : null,
       list.tag === "error" ? message(list.message) : null,
       list.tag === "ready" ? moreMessage(list.value, state.search) : null,
@@ -1111,43 +1036,6 @@ export default plugin.defineWindow((ctx) => {
           })
         : null,
     ]
-  }
-
-  function formView(view: View, directory: string, state: DirectoryState, form: NewForm): (UiNode | null)[] {
-    const { info } = form
-    const back = backButton(view, () => {
-      state.openForm = undefined
-      revisitList(directory, state)
-    })
-    if (info.tag !== "ready") return [back, message(info.tag === "error" ? info.message : "Loading branch…")]
-    const { branch, base } = info.value
-    return [
-      back,
-      newPullRequest(view, info.value, {
-        title: titleEditor,
-        body: bodyEditor,
-        isDraft: form.isDraft,
-        creating: form.creating ?? false,
-        busy: switching.has(directory) || form.load !== undefined,
-        problem: form.problem,
-        onBase: () => chooseBase(directory, state, form, info.value),
-        onDraft: (isDraft) => {
-          form.isDraft = isDraft
-          changed.Fire()
-        },
-        onCommit: () => askOpenCode(`Commit my changes on \`${branch}\`.`),
-        onCreate: () => submitForm(directory, state, form, info.value),
-        onAsk: () =>
-          askOpenCode(
-            `Create a pull request for \`${branch}\` into \`${base}\`${state.repo ? ` of ${state.repo.nameWithOwner}` : ""}. Show me the title and description before creating it.`,
-          ),
-      }),
-    ]
-  }
-
-  /** The open form for a new pull request, unless an item is open on top of it. */
-  function visibleForm(state: DirectoryState): NewForm | undefined {
-    return state.selected || state.selectedIssue || !state.openForm ? undefined : state.forms.get(state.openForm)
   }
 
   function tabView(
@@ -1218,16 +1106,11 @@ export default plugin.defineWindow((ctx) => {
   function content(view: View, directory: string, state: DirectoryState, version: number): (UiNode | null)[] {
     if (state.selectedIssue) return issueView(view, directory, state, state.selectedIssue, version)
     if (state.selected) return detailView(view, directory, state, state.selected, version)
-    const form = visibleForm(state)
-    if (form) return formView(view, directory, state, form)
     if (state.section === "issues") return issuesView(view, directory, state, version)
     return listView(view, directory, state, version)
   }
 
-  function isLoading(state: DirectoryState): boolean {
-    const { selectedIssue, selected, section, issuesLoad, listLoad } = state
-    const form = visibleForm(state)
-    if (form) return form.load !== undefined
+  function isLoading({ selectedIssue, selected, section, issuesLoad, listLoad }: DirectoryState): boolean {
     if (selectedIssue) return selectedIssue.detail.tag === "loading"
     if (selected) return selected.detail.tag === "loading" || selected.diff?.tag === "loading"
     return (section === "issues" ? issuesLoad : listLoad)?.pending ?? false
@@ -1237,9 +1120,7 @@ export default plugin.defineWindow((ctx) => {
   function refresh(directory: string, state: DirectoryState) {
     loadBranchStatus(directory, state, { remotes: true })
     const { selectedIssue, selected } = state
-    const form = visibleForm(state)
-    const hasItem = Boolean(selectedIssue ?? selected ?? form)
-    if (form && state.openForm) loadForm(directory, state, state.openForm, form)
+    const hasItem = Boolean(selectedIssue ?? selected)
     if (selectedIssue) loadIssue(directory, state, selectedIssue.number)
     else if (selected) loadDetail(directory, state, selected.number, selected.tab)
     if (state.section === "issues") {
@@ -1304,9 +1185,7 @@ export default plugin.defineWindow((ctx) => {
       const selected = state.selectedIssue ?? state.selected
       if (selected) showDraft(draftKey(directory, selected.number, selected.editing))
       else showSearch(directory, state)
-      const form = visibleForm(state)
-      if (form?.info.tag === "ready") showForm(form)
-      const editors = form ? [titleEditor, bodyEditor] : [selected ? commentEditor : searchEditor]
+      const editor = selected ? commentEditor : searchEditor
       const build = () =>
         ui.col({ w: "full", h: "full", fill: "bg-base" }, [
           header(view, {
@@ -1324,7 +1203,7 @@ export default plugin.defineWindow((ctx) => {
       // Desktop crashes when a memo keeps a diff after a file is collapsed. Remove this once the oldest
       // version we support has the fix: https://github.com/anomalyco/opencode/issues/76242
       const showsDiff = !state.selectedIssue && state.selected?.tab === "diff"
-      return showsDiff ? build() : view.Memo("panel", `${directory}:${version}:${editors.map((editor) => editor.Version()).join(":")}`, build)
+      return showsDiff ? build() : view.Memo("panel", `${directory}:${version}:${editor.Version()}`, build)
     },
   })
 })

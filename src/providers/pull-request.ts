@@ -1,6 +1,6 @@
-import type { BranchPullRequest, NewPullRequest, PullRequestForm, RepoInfo } from "../types.js"
+import type { BranchPullRequest, RepoInfo } from "../types.js"
 import { GitPanelError, run } from "./exec.js"
-import { currentBranch, fetchLatest, lines, listRemoteBranches } from "./git.js"
+import { currentBranch, lines } from "./git.js"
 import { findRemote, getRepoInfo, parseBranchPullRequest, parseRemotes } from "./github.js"
 
 // A push first runs the user's own hooks, which can include their tests.
@@ -36,8 +36,8 @@ function config(cwd: string, key: string): Promise<string> {
   return run("git", ["config", "--get", key], cwd).then((value) => value.trim(), () => "")
 }
 
-/** Where to push a branch: a remote, and its repository. The user's settings come first, then where the branch already is. */
-export async function pushTarget(cwd: string, repo: RepoInfo, branch: string): Promise<{ remote: string; repository: string; isFork: boolean }> {
+/** Where to push a branch: a remote, and the fork's `owner/name` if it is one. The user's settings come first, then where the branch already is. */
+export async function pushTarget(cwd: string, repo: RepoInfo, branch: string): Promise<{ remote: string; fork?: string }> {
   const [pushRemote, pushDefault, upstreamRemote, upstreamBranch, names, base] = await Promise.all([
     config(cwd, `branch.${branch}.pushRemote`),
     config(cwd, "remote.pushDefault"),
@@ -53,54 +53,18 @@ export async function pushTarget(cwd: string, repo: RepoInfo, branch: string): P
   if (!repository) throw new GitPanelError("command_failed", `Can't tell which GitHub repository ${remote} pushes to.`)
   // A renamed repository can still have its old name in the only remote.
   const isFork = repository !== repo.nameWithOwner.toLowerCase() && names.length > 1
-  return { remote, repository: isFork ? repository : repo.nameWithOwner, isFork }
+  return isFork ? { remote, fork: repository } : { remote }
 }
 
-/** The repository's template, if it has a single one. GitHub also uses the one on the base branch. */
-async function template(cwd: string, commit: string): Promise<string> {
-  const list = (...paths: string[]) => run("git", ["ls-tree", "-z", "--name-only", "--full-tree", commit, ...paths], cwd)
-  const files = (await Promise.all([list(".github/"), list(), list("docs/")])).join("").split("\0")
-  const path = files.find((file) => /^(\.github\/|docs\/)?pull_request_template(\.md|\.txt)?$/i.test(file))
-  // The name can also be a folder of several templates.
-  if (!path || (await run("git", ["cat-file", "-t", `${commit}:${path}`], cwd)).trim() !== "blob") return ""
-  return (await run("git", ["show", `${commit}:${path}`], cwd)).replaceAll("\r\n", "\n").trimEnd()
-}
-
-/** What the form shows. Fetches the base branch first, so the number of commits is right. */
-export async function readForm(cwd: string, repo: RepoInfo, base: string): Promise<PullRequestForm> {
-  const branch = await currentBranch(cwd)
-  if (!branch) throw new GitPanelError("command_failed", "No branch is checked out. Create one first.")
-  if (!base) throw new GitPanelError("command_failed", "This repository has no default branch yet.")
-  const remote = await findRemote(cwd, repo.nameWithOwner)
-  const [target, commit] = await Promise.all([pushTarget(cwd, repo, branch), fetchLatest(cwd, remote, base)])
-  const [root, commits, status, bases, body] = await Promise.all([
-    run("git", ["rev-parse", "--show-toplevel"], cwd),
-    run("git", ["log", "--format=%s", "HEAD", `^${commit}`, "--"], cwd),
-    run("git", ["--no-optional-locks", "status", "--porcelain"], cwd),
-    listRemoteBranches(cwd, remote, branch),
-    template(cwd, commit),
-  ])
-  const count = Number((await run("git", ["rev-list", "--count", "HEAD", `^${commit}`, "--"], cwd)).trim())
-  return {
-    root: root.trim(),
-    branch,
-    base,
-    bases: [...new Set([repo.defaultBranch, base, ...bases])].filter((name) => name && (name !== branch || target.isFork)),
-    pushesTo: target.repository,
-    commits: count,
-    uncommittedFiles: lines(status).length,
-    title: count === 1 ? commits.trim() : "",
-    body,
-  }
-}
-
-export async function getPullRequestForm(cwd: string, base?: string): Promise<PullRequestForm> {
-  const repo = await getRepoInfo(cwd)
-  return readForm(cwd, repo, base ?? repo.defaultBranch)
+/** GitHub's page for a new pull request, with the branches filled in. */
+export function createUrl(repo: RepoInfo, branch: string, fork?: string): string {
+  const encode = (name: string) => encodeURIComponent(name).replaceAll("%2F", "/")
+  const owner = fork ? `${fork.split("/")[0]}:` : ""
+  return `${repo.url}/compare/${encode(repo.defaultBranch)}...${owner}${encode(branch)}?expand=1`
 }
 
 /** Pushes only this branch, never with force, whatever the user's settings add. */
-export async function pushBranch(cwd: string, remote: string, branch: string): Promise<void> {
+export async function pushTo(cwd: string, remote: string, branch: string): Promise<void> {
   // So that pulling works afterwards. Keep it if the user already chose another branch to pull from.
   const upstream = (await config(cwd, `branch.${branch}.merge`)) ? [] : ["--set-upstream"]
   const ref = `refs/heads/${branch}`
@@ -113,22 +77,12 @@ export async function pushBranch(cwd: string, remote: string, branch: string): P
   }
 }
 
-/** Pushes the branch and returns the new pull request's number. */
-export async function createPullRequest(cwd: string, input: NewPullRequest): Promise<number> {
-  const { branch, base, title, body, isDraft } = input
+/** Pushes the branch, which does nothing if GitHub has it already, and returns the page to create its pull request on. */
+export async function pushBranch(cwd: string, branch: string): Promise<{ url: string; uncommittedFiles: number }> {
   const repo = await getRepoInfo(cwd)
-  if ((await currentBranch(cwd)) !== branch) throw new GitPanelError("command_failed", `${branch} is no longer checked out. Switch back to it first.`)
-  const { remote, repository, isFork } = await pushTarget(cwd, repo, branch)
-  await pushBranch(cwd, remote, branch)
-  const head = isFork ? `${repository.split("/")[0]}:${branch}` : branch
-  const flags = [`--base=${base}`, `--head=${head}`, `--title=${title}`, "--body-file=-", ...(isDraft ? ["--draft"] : [])]
-  try {
-    const url = await run("gh", ["pr", "create", "-R", `${repo.host}/${repo.nameWithOwner}`, ...flags], cwd, body)
-    const number = Number(/\/pull\/(\d+)/.exec(url)?.[1])
-    if (!number) throw new GitPanelError("command_failed", "GitHub did not return its number. Refresh to see whether it was created.")
-    return number
-  } catch (error) {
-    if (!(error instanceof GitPanelError)) throw error
-    throw new GitPanelError(error.code, `${branch} was pushed, but the pull request was not created. ${error.message}`)
-  }
+  if ((await currentBranch(cwd)) !== branch) throw new GitPanelError("command_failed", `${branch} is no longer checked out. Click Refresh.`)
+  const { remote, fork } = await pushTarget(cwd, repo, branch)
+  await pushTo(cwd, remote, branch)
+  const status = await run("git", ["--no-optional-locks", "status", "--porcelain"], cwd)
+  return { url: createUrl(repo, branch, fork), uncommittedFiles: lines(status).length }
 }

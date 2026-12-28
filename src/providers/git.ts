@@ -82,12 +82,6 @@ export async function listBranches(cwd: string): Promise<BranchList> {
   }
 }
 
-/** Up to 20 branches of one remote, the ones with the newest commits first, without `except`. */
-export async function listRemoteBranches(cwd: string, remote: string, except: string): Promise<string[]> {
-  const output = await run("git", ["for-each-ref", "--sort=-committerdate", "--format=%(refname:lstrip=2)%09%(symref)", `refs/remotes/${remote}`], cwd)
-  return parseRemoteBranches(output, [remote], [except], existingBranches.get(cwd)).remoteBranches.map(({ branch }) => branch)
-}
-
 /** Reads `git status --porcelain=v2 --branch`. It has no counts without a remote branch, or when that was deleted. */
 export function parseBranchStatus(output: string): Omit<BranchStatus, "root"> {
   const branch = /^# branch\.head (.+?)\r?$/m.exec(output)?.[1]
@@ -236,8 +230,9 @@ async function checkNewName(cwd: string, name: string): Promise<void> {
   if (taken) throw new GitPanelError("command_failed", `There is already a branch named ${taken}.`)
 }
 
-/** Fetches a branch and returns its newest commit. */
-export async function fetchLatest(cwd: string, remote: string, branch: string): Promise<string> {
+/** Fetches a branch of a GitHub repository and returns its newest commit. */
+async function fetchLatest(cwd: string, repository: string, branch: string): Promise<string> {
+  const remote = await findRemote(cwd, repository)
   const target = `refs/remotes/${remote}/${branch}`
   await run("git", [...SAFE_FETCH, "--", remote, `+refs/heads/${branch}:${target}`], cwd)
   return (await run("git", ["rev-parse", "--verify", `${target}^{commit}`], cwd)).trim()
@@ -252,7 +247,7 @@ export async function createBranch(cwd: string, name: string, start: BranchStart
   const args = ["switch", "--quiet", "--no-overwrite-ignore", "--no-track", "--create", name]
   if (start.from === "latest") {
     await checkNoLostCommits(cwd)
-    const commit = await fetchLatest(cwd, await findRemote(cwd, start.repository), start.branch)
+    const commit = await fetchLatest(cwd, start.repository, start.branch)
     return updateFiles(cwd, commit, [...args, commit])
   }
   if ((await currentBranch(cwd)) !== (start.branch ?? ""))

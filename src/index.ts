@@ -14,9 +14,9 @@ import {
   mergePullRequest,
   updateComment,
 } from "./providers/github.js"
-import { createPullRequest, getBranchPullRequest, getPullRequestForm } from "./providers/pull-request.js"
+import { getBranchPullRequest, pushBranch } from "./providers/pull-request.js"
 import { GitPanelRpc } from "./rpc.js"
-import type { BranchStart, ErrorCode, IssueFilter, MergeMethod, NewPullRequest, PullRequestFilter, StatusAction } from "./types.js"
+import type { BranchStart, ErrorCode, IssueFilter, MergeMethod, PullRequestFilter, StatusAction } from "./types.js"
 
 /** Turns a `GitPanelError` into a declared RPC error. */
 async function respond<T, E>(
@@ -60,13 +60,11 @@ export default Plugin.define({
         const { branch } = input as { branch: string }
         return respond(context, async () => ({ blockedBy: await pullBranch(cwd, branch) }))
       },
-      getBranchPullRequest: (_input, context) => respond(context, () => getBranchPullRequest(cwd)),
-      getPullRequestForm: (input, context) => {
-        const { base } = input as { base?: string }
-        return respond(context, async () => ({ form: await getPullRequestForm(cwd, base) }))
+      pushBranch: (input, context) => {
+        const { branch } = input as { branch: string }
+        return respond(context, () => pushBranch(cwd, branch))
       },
-      createPullRequest: (input, context) =>
-        respond(context, async () => ({ number: await createPullRequest(cwd, input as unknown as NewPullRequest) })),
+      getBranchPullRequest: (_input, context) => respond(context, () => getBranchPullRequest(cwd)),
       getPullRequest: (input, context) => {
         const { number } = input as { number: number }
         return respond(context, async () => ({ detail: await getPullRequest(cwd, number) }))

@@ -126,27 +126,22 @@ export const GitPanelRpc = Rpc.define({
       },
       errors,
     },
-    /** Returns `{ form: PullRequestForm }` for the current branch. Without `base`, for the default branch. */
-    getPullRequestForm: {
-      input: { type: "object", properties: { base: { type: "string", minLength: 1 } }, additionalProperties: false },
-      output: { type: "object", properties: { form: { type: "object" } }, required: ["form"] },
-      errors,
-    },
-    /** Pushes `branch`, if it is still checked out, and creates its pull request. The input is `NewPullRequest`. */
-    createPullRequest: {
+    /**
+     * Pushes `branch`, if it is still checked out. Returns `{ url, uncommittedFiles }`: the web page to create its pull
+     * request on, and how many files have changes that were not pushed.
+     */
+    pushBranch: {
       input: {
         type: "object",
-        properties: {
-          branch: { type: "string", minLength: 1 },
-          base: { type: "string", minLength: 1 },
-          title: { type: "string", minLength: 1 },
-          body: { type: "string" },
-          isDraft: { type: "boolean" },
-        },
-        required: ["branch", "base", "title", "body", "isDraft"],
+        properties: { branch: { type: "string", minLength: 1 } },
+        required: ["branch"],
         additionalProperties: false,
       },
-      output: { type: "object", properties: { number: { type: "integer" } }, required: ["number"] },
+      output: {
+        type: "object",
+        properties: { url: { type: "string" }, uncommittedFiles: { type: "integer" } },
+        required: ["url", "uncommittedFiles"],
+      },
       errors,
     },
     /**
