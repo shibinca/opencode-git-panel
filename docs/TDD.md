@@ -357,7 +357,7 @@ One button between **Review in OpenCode** and **Open in Browser** merges the PR 
 
   What can't be prevented: another program that writes a file in the moment between the check and Git replacing it, or an editor that later saves a file it still has open.
 - **Ask OpenCode**: a button in that dialog adds a prompt to commit or stash the changes. As with notes (§6.4), it is never sent, and never replaces text the user typed.
-- **Working sessions**: switching and pulling are blocked while a session in the same working tree is busy or waiting for an answer, as its files would change. `Sessions.List()` gives the sessions, matched by folder with `isInFolder`. Terminals and other tools can't be detected.
+- **Working sessions**: switching and pulling are blocked while a session in the same working tree is busy or waiting for an answer, as its files would change. `Sessions.List()` gives the sessions, matched by folder with `isInFolder`. The branch menu doesn't open then, and a session that starts while it is open still blocks the switch. Terminals and other tools can't be detected.
 - **Other refusals**, such as a branch open in another worktree or an unfinished merge, show Git's own message.
 - **Afterwards**: the branch name changes and the list reloads quietly, with the shortcut to the branch's PR. An open item stays open.
 - **New commits**: opening the panel, **Refresh** and switching fetch the current branch in the background, which changes no files. Git and its credential manager may not ask for a password (`GIT_TERMINAL_PROMPT`, `GCM_INTERACTIVE`), so the fetch fails quietly instead.
