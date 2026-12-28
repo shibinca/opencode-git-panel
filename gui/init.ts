@@ -75,7 +75,9 @@ type DirectoryState = {
   branchPullRequest?: BranchPullRequest
   /** The current branch, when it has commits but no open pull request. */
   createFrom?: string
-  /** The latest lookup of these two. An older one drops its result. */
+  /** That branch is being pushed, before GitHub's page opens. */
+  pushing?: boolean
+  /** The latest lookup of the branch's pull request. An older one drops its result. */
   branchLoad?: object
   /** How the current branch compares with its remote branch. */
   branchStatus?: BranchStatus
@@ -636,7 +638,10 @@ export default plugin.defineWindow((ctx) => {
 
   async function pushAndCreate(directory: string, state: DirectoryState, branch: string) {
     if (switching.has(directory) || isAgentActive(directory, state.branchStatus?.root ?? directory, "Can't push now")) return
+    state.pushing = true
     const result = await branchCall<{ url: string; uncommittedFiles: number }>(directory, "pushBranch", { branch }, PUSH_TIMEOUT_SECONDS)
+    state.pushing = false
+    changed.Fire()
     if (result.tag === "error") Toast.Error(`Could not push ${branch}`, result.message)
     if (result.tag !== "ready") return
     const { url, uncommittedFiles } = result.value
@@ -1021,7 +1026,7 @@ export default plugin.defineWindow((ctx) => {
       }),
       repo && branchPullRequest && isBranchOf(branchPullRequest, repo) ? branchShortcut(view, branchPullRequest, onSelect) : null,
       repo && createFrom && createFrom === repo.currentBranch
-        ? createShortcut(view, createFrom, () => chooseCreate(directory, state, repo, createFrom))
+        ? createShortcut(view, createFrom, state.pushing ?? false, () => chooseCreate(directory, state, repo, createFrom))
         : null,
       list.tag === "loading" ? message("Loading pull requests…") : null,
       list.tag === "error" ? message(list.message) : null,

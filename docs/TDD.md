@@ -390,7 +390,7 @@ One button between **Review in OpenCode** and **Open in Browser** merges the PR 
 ### 6.9 Starting a PR
 - **When**: the current branch isn't the default one, has no open PR, and has commits that aren't on the default branch. After a squash merge the commits still look new, so a branch whose latest commit was already merged doesn't count.
 - **Create with OpenCode**: suggests a prompt to commit, push and create the PR, and to show the title and description first. As with notes (§6.4), it is never sent, and never replaces text the user typed.
-- **Push and create on GitHub**: pushes the branch, which does nothing if GitHub has it already, then opens `<repo>/compare/<default branch>...<branch>?expand=1` in the browser. If the push is refused, nothing opens and the reason is shown. Afterwards a message says how many uncommitted files were left out.
+- **Push and create on GitHub**: pushes the branch, which does nothing if GitHub has it already, then opens `<repo>/compare/<default branch>...<branch>?expand=1` in the browser. The button shows a spinner until then. If the push is refused, nothing opens and the reason is shown. Afterwards a message says how many uncommitted files were left out.
 - **Pushing**: `git push --no-follow-tags --no-recurse-submodules <remote> <branch>:<branch>`, never with force, and nothing but this branch. Blocked while a session works in the same working tree, as its latest commits could be missing.
 - **Forks**: it pushes to `branch.<name>.pushRemote` or `remote.pushDefault` if set, then to where the branch already is, then to `origin`. The page is always of the repository that the panel shows.
 - **Afterwards**: the panel can't see when the PR is created, so **Refresh** brings up its shortcut.

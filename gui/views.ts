@@ -295,8 +295,8 @@ function issueRow(view: View, issue: IssueSummary, onSelect: (number: number) =>
   )
 }
 
-/** A button above the list for the current branch, in the blue of the selected tab's line. With `menu`, the key of the menu it opens. */
-function shortcut(view: View, text: string, help: string, onPress: () => void, menu?: string): UiNode {
+/** A button above the list for the current branch, in the blue of the selected tab's line. With `menu`, the key of the menu it opens. While `busy`, it shows a spinner and can't be clicked. */
+function shortcut(view: View, text: string, help: string, onPress: () => void, { menu, busy = false }: { menu?: string; busy?: boolean } = {}): UiNode {
   return ui.row({ w: "full", px: 16, pb: 8 }, [
     ui.row(
       {
@@ -310,8 +310,9 @@ function shortcut(view: View, text: string, help: string, onPress: () => void, m
         align: "center",
         radius: 6,
         border: "text-interactive",
-        hover: "surface-hover",
-        focusable: true,
+        hover: busy ? undefined : "surface-hover",
+        focusable: !busy,
+        disabled: busy,
         role: "button",
         label: text,
         help,
@@ -320,7 +321,7 @@ function shortcut(view: View, text: string, help: string, onPress: () => void, m
       [
         ui.icon("branch", { size: 14, color: "text-interactive" }),
         ui.text(text, { shrink: true, weight: "medium", color: "text-strong", truncate: true }),
-        ui.icon(menu ? "chevron-down" : "chevron-right", { size: 14, color: "text-interactive" }),
+        busy ? ui.loader({ size: 14, label: "Loading" }) : ui.icon(menu ? "chevron-down" : "chevron-right", { size: 14, color: "text-interactive" }),
       ],
     ),
   ])
@@ -331,8 +332,8 @@ export function branchShortcut(view: View, { number, title }: BranchPullRequest,
 }
 
 /** Takes the place of `branchShortcut` when the branch has no pull request yet. */
-export function createShortcut(view: View, branch: string, onMenu: () => void): UiNode {
-  return shortcut(view, `Create PR from branch: ${branch}`, branch, onMenu, CREATE_MENU)
+export function createShortcut(view: View, branch: string, pushing: boolean, onMenu: () => void): UiNode {
+  return shortcut(view, pushing ? `Pushing branch: ${branch}` : `Create PR from branch: ${branch}`, branch, onMenu, { menu: CREATE_MENU, busy: pushing })
 }
 
 export function pullRequestList(
