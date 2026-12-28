@@ -331,7 +331,7 @@ export function branchShortcut(view: View, { number, title }: BranchPullRequest,
 
 /** Takes the place of `branchShortcut` when the branch has no pull request yet. */
 export function createShortcut(view: View, branch: string, onCreate: () => void): UiNode {
-  return shortcut(view, `Create PR from ${branch}`, branch, onCreate)
+  return shortcut(view, `Create PR from branch: ${branch}`, branch, onCreate)
 }
 
 /** The form for a new pull request. */
