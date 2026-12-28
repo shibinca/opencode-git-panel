@@ -1,9 +1,10 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test"
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test"
 import { mkdir, mkdtemp, readFile, rm, stat, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { run } from "../src/providers/exec"
 import {
+  createBranch,
   fetchBranch,
   fetchRemoteBranches,
   listBranches,
@@ -342,5 +343,99 @@ describe("remote branches", () => {
     await git(mine, "switch", "main")
     await expect(switchBranch(mine, "feature/new", "origin")).rejects.toThrow("already exists")
     expect(await git(mine, "rev-parse", "feature/new")).toBe(before)
+  })
+})
+
+describe("creating branches", () => {
+  let folder = ""
+  let mine = ""
+  let theirs = ""
+  let repository = ""
+  const git = async (cwd: string, ...args: string[]) =>
+    (await run("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", ...args], cwd)).trim()
+  const branches = () => git(mine, "for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads")
+  const upstream = (branch: string) => git(mine, "for-each-ref", "--format=%(upstream)", `refs/heads/${branch}`)
+
+  beforeEach(async () => {
+    folder = await mkdtemp(join(tmpdir(), "git-panel-"))
+    mine = join(folder, "mine")
+    theirs = join(folder, "theirs")
+    // A local remote's last two folders are read as its owner and name.
+    repository = "Acme/Widgets"
+    await mkdir(join(folder, "acme"))
+    await git(folder, "init", "--bare", "-b", "main", "acme/widgets.git")
+    await git(folder, "clone", "acme/widgets.git", "theirs")
+    await git(theirs, "switch", "-C", "main")
+    await writeFile(join(theirs, "a.txt"), "old")
+    await writeFile(join(theirs, "b.txt"), "b")
+    await git(theirs, "add", ".")
+    await git(theirs, "commit", "-m", "1")
+    await git(theirs, "push", "-u", "origin", "main")
+    await git(folder, "clone", "acme/widgets.git", "mine")
+    await git(mine, "switch", "-c", "feature")
+    // Would make new branches track the one they start at.
+    await git(mine, "config", "branch.autoSetupMerge", "always")
+    await writeFile(join(theirs, "a.txt"), "new")
+    await git(theirs, "commit", "-am", "2")
+    await git(theirs, "push")
+  })
+
+  afterEach(() => rm(folder, { recursive: true, force: true }))
+
+  test("from the current branch keeps every change", async () => {
+    await writeFile(join(mine, "a.txt"), "staged")
+    await git(mine, "add", "a.txt")
+    await writeFile(join(mine, "b.txt"), "changed")
+    await writeFile(join(mine, "c.txt"), "untracked")
+    const before = await git(mine, "status", "--porcelain")
+    expect(await createBranch(mine, "next", { from: "current", branch: "feature" })).toEqual([])
+    expect(await git(mine, "branch", "--show-current")).toBe("next")
+    expect(await git(mine, "status", "--porcelain")).toBe(before)
+    expect(await git(mine, "rev-parse", "next")).toBe(await git(mine, "rev-parse", "feature"))
+    expect(await upstream("next")).toBe("")
+    await expect(createBranch(mine, "other", { from: "current", branch: "feature" })).rejects.toThrow("no longer checked out")
+    expect(await branches()).toBe("feature\nmain\nnext")
+  })
+
+  test("from a detached HEAD keeps its commits", async () => {
+    await git(mine, "switch", "--detach")
+    await git(mine, "commit", "--allow-empty", "-m", "loose")
+    const commit = await git(mine, "rev-parse", "HEAD")
+    await expect(createBranch(mine, "next", { from: "latest", repository, branch: "main" })).rejects.toThrow("aren't on any branch")
+    expect(await createBranch(mine, "next", { from: "current" })).toEqual([])
+    expect(await git(mine, "rev-parse", "next")).toBe(commit)
+  })
+
+  test("from the latest default branch fetches it, and leaves the local one alone", async () => {
+    const local = await git(mine, "rev-parse", "main")
+    await writeFile(join(mine, "b.txt"), "changed")
+    // The other remote has no such branch, so picking it would fail.
+    await git(folder, "init", "--bare", "me.git")
+    await git(mine, "remote", "add", "fork", "../me.git")
+    expect(await createBranch(mine, "next", { from: "latest", repository, branch: "main" })).toEqual([])
+    expect(await git(mine, "rev-parse", "HEAD")).toBe(await git(theirs, "rev-parse", "main"))
+    expect(await readFile(join(mine, "a.txt"), "utf8")).toBe("new")
+    expect(await readFile(join(mine, "b.txt"), "utf8")).toBe("changed")
+    expect(await git(mine, "rev-parse", "main")).toBe(local)
+    expect(await upstream("next")).toBe("")
+  })
+
+  test("creates nothing when a change is in the way or the fetch fails", async () => {
+    await writeFile(join(mine, "a.txt"), "mine")
+    expect(await createBranch(mine, "next", { from: "latest", repository, branch: "main" })).toEqual(["a.txt"])
+    expect(await readFile(join(mine, "a.txt"), "utf8")).toBe("mine")
+    await git(mine, "checkout", "--", ".")
+    await git(mine, "remote", "set-url", "origin", "../missing.git")
+    await expect(createBranch(mine, "next", { from: "latest", repository, branch: "main" })).rejects.toThrow()
+    expect(await git(mine, "branch", "--show-current")).toBe("feature")
+    expect(await branches()).toBe("feature\nmain")
+  })
+
+  test("refuses names that are taken or not valid", async () => {
+    const create = (name: string) => createBranch(mine, name, { from: "current", branch: "feature" })
+    await expect(create("main")).rejects.toThrow("already a branch named main")
+    await expect(create("Main")).rejects.toThrow("already a branch named main")
+    for (const name of ["my branch", "--force", "-f", "a..b", "@{-1}", "a:b", "x.lock", "HEAD"]) await expect(create(name)).rejects.toThrow("not a valid branch name")
+    expect(await branches()).toBe("feature\nmain")
   })
 })
