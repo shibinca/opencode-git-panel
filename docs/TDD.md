@@ -153,7 +153,7 @@ RPC ID: **`"git-panel"`**
 | `fetchRemoteBranches` | `{}` | `{}` | Fetches the branches of every remote, and asks which still exist. |
 | `pullBranch` | `{ branch }` | `{ blockedBy }` | Fast-forwards to the commits fetched last, if `branch` is still checked out. `blockedBy` is as in `switchBranch`. |
 | `getBranchPullRequest` | `{}` | `{ pullRequest?, createFrom? }` | The current branch's open pull request (`branch`, `number`, `title`, `url`). Without one, `createFrom` is the branch if it has commits for one. Empty on a detached HEAD. |
-| `pushBranch` | `{ branch }` | `{ url, uncommittedFiles }` | Pushes `branch`, if it is still checked out, and returns the web page to create its pull request on. |
+| `pushBranch` | `{ branch, skipUncommitted? }` | `{ url?, uncommittedFiles }` | Pushes `branch`, if it is still checked out, and returns the web page to create its pull request on. With uncommitted files it pushes nothing and leaves out `url`, unless `skipUncommitted` is set. |
 | `getPullRequest` | `{ number }` | `{ detail: PullRequestDetail }` | Description, check counts, failed checks, changed files and all comments. |
 | `getPullRequestDiff` | `{ number }` | `{ patch, omittedFiles }` | Net unified diff, without the files Desktop can't show (see §7). |
 | `listIssues` | `{ state, search?, force? }` | `IssueList` (`repo`, `items`, `hasMore`) | `state` is `open`, `closed` or `all`. When Issues are turned off, `items` is empty and `repo.issuesEnabled` is false. |
@@ -390,7 +390,7 @@ One button between **Review in OpenCode** and **Open in Browser** merges the PR 
 ### 6.9 Starting a PR
 - **When**: the current branch isn't the default one, has no open PR, and has commits that aren't on the default branch. After a squash merge the commits still look new, so a branch whose latest commit was already merged doesn't count.
 - **Create with OpenCode**: suggests a prompt to commit, push and create the PR, and to show the title and description first. As with notes (§6.4), it is never sent, and never replaces text the user typed.
-- **Push and create on GitHub**: pushes the branch, which does nothing if GitHub has it already, then opens `<repo>/compare/<default branch>...<branch>?expand=1` in the browser. The button shows a spinner until then. If the push is refused, nothing opens and the reason is shown. Afterwards a message says how many uncommitted files were left out.
+- **Push and create on GitHub**: pushes the branch, which does nothing if GitHub has it already, then opens `<repo>/compare/<default branch>...<branch>?expand=1` in the browser. The button shows a spinner until then. If the push is refused, nothing opens and the reason is shown. With uncommitted files, staged and untracked ones included, a dialog first says how many won't be in the PR, and nothing is pushed until the user confirms.
 - **Pushing**: `git push --no-follow-tags --no-recurse-submodules <remote> <branch>:<branch>`, never with force, and nothing but this branch. Blocked while a session works in the same working tree, as its latest commits could be missing.
 - **Forks**: it pushes to `branch.<name>.pushRemote` or `remote.pushDefault` if set, then to where the branch already is, then to `origin`. The page is always of the repository that the panel shows.
 - **Afterwards**: once GitHub's page was opened, the panel looks for the PR each time Desktop's window gets focus, until it finds one or the user switches branches. A PR that OpenCode created shows after **Refresh**, or when the list reloads.

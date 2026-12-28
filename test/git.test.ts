@@ -15,7 +15,7 @@ import {
   pullBranch,
   switchBranch,
 } from "../src/providers/git"
-import { createUrl, hasNewCommits, pushTarget, pushTo } from "../src/providers/pull-request"
+import { createUrl, hasNewCommits, pushBranch, pushTarget, pushTo } from "../src/providers/pull-request"
 import type { RepoInfo } from "../src/types"
 
 // These run many Git commands, which start slowly on Windows.
@@ -518,6 +518,18 @@ describe("starting pull requests", () => {
     await git(mine, "commit", "--amend", "--allow-empty", "-m", "changed")
     await expect(pushTo(mine, "origin", "feature/new")).rejects.toThrow("commits on GitHub that you don't have")
     expect(await remoteRefs()).toBe(pushed)
+  })
+
+  test("pushes nothing while files are uncommitted, unless told to", async () => {
+    await commit("one")
+    await writeFile(join(mine, "staged.txt"), "a")
+    await git(mine, "add", "staged.txt")
+    await writeFile(join(mine, "untracked.txt"), "b")
+    const before = await remoteRefs()
+    expect(await pushBranch(mine, "feature/new")).toEqual({ uncommittedFiles: 2 })
+    expect(await remoteRefs()).toBe(before)
+    expect(await git(mine, "status", "--porcelain")).toBe("A  staged.txt\n?? untracked.txt")
+    await expect(pushBranch(mine, "other", true)).rejects.toThrow("no longer checked out")
   })
 
   test("fills in the branches on GitHub's page", () => {

@@ -61,8 +61,8 @@ export default Plugin.define({
         return respond(context, async () => ({ blockedBy: await pullBranch(cwd, branch) }))
       },
       pushBranch: (input, context) => {
-        const { branch } = input as { branch: string }
-        return respond(context, () => pushBranch(cwd, branch))
+        const { branch, skipUncommitted } = input as { branch: string; skipUncommitted?: boolean }
+        return respond(context, () => pushBranch(cwd, branch, skipUncommitted))
       },
       getBranchPullRequest: (_input, context) => respond(context, () => getBranchPullRequest(cwd)),
       getPullRequest: (input, context) => {

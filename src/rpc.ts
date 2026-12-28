@@ -127,20 +127,21 @@ export const GitPanelRpc = Rpc.define({
       errors,
     },
     /**
-     * Pushes `branch`, if it is still checked out. Returns `{ url, uncommittedFiles }`: the web page to create its pull
-     * request on, and how many files have changes that were not pushed.
+     * Pushes `branch`, if it is still checked out. Returns `{ url?, uncommittedFiles }`: the web page to create its pull
+     * request on, and how many files are not committed. If there are any, it pushes nothing and leaves out `url`, unless
+     * `skipUncommitted` is set.
      */
     pushBranch: {
       input: {
         type: "object",
-        properties: { branch: { type: "string", minLength: 1 } },
+        properties: { branch: { type: "string", minLength: 1 }, skipUncommitted: { type: "boolean" } },
         required: ["branch"],
         additionalProperties: false,
       },
       output: {
         type: "object",
         properties: { url: { type: "string" }, uncommittedFiles: { type: "integer" } },
-        required: ["url", "uncommittedFiles"],
+        required: ["uncommittedFiles"],
       },
       errors,
     },

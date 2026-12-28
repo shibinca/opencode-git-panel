@@ -77,12 +77,16 @@ export async function pushTo(cwd: string, remote: string, branch: string): Promi
   }
 }
 
-/** Pushes the branch, which does nothing if GitHub has it already, and returns the page to create its pull request on. */
-export async function pushBranch(cwd: string, branch: string): Promise<{ url: string; uncommittedFiles: number }> {
-  const repo = await getRepoInfo(cwd)
+/**
+ * Pushes the branch, which does nothing if GitHub has it already, and returns the page to create its pull request on.
+ * With uncommitted files it only counts them, unless `skipUncommitted` says that they can be left out.
+ */
+export async function pushBranch(cwd: string, branch: string, skipUncommitted = false): Promise<{ url?: string; uncommittedFiles: number }> {
   if ((await currentBranch(cwd)) !== branch) throw new GitPanelError("command_failed", `${branch} is no longer checked out. Click Refresh.`)
+  const uncommittedFiles = lines(await run("git", ["--no-optional-locks", "status", "--porcelain"], cwd)).length
+  if (uncommittedFiles && !skipUncommitted) return { uncommittedFiles }
+  const repo = await getRepoInfo(cwd)
   const { remote, fork } = await pushTarget(cwd, repo, branch)
   await pushTo(cwd, remote, branch)
-  const status = await run("git", ["--no-optional-locks", "status", "--porcelain"], cwd)
-  return { url: createUrl(repo, branch, fork), uncommittedFiles: lines(status).length }
+  return { url: createUrl(repo, branch, fork), uncommittedFiles }
 }

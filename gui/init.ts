@@ -656,19 +656,28 @@ export default plugin.defineWindow((ctx) => {
     if (picked === "github") await pushAndCreate(directory, state, branch)
   }
 
-  async function pushAndCreate(directory: string, state: DirectoryState, branch: string) {
+  /** Asks first when there are uncommitted files, as they won't be in the pull request. */
+  async function pushAndCreate(directory: string, state: DirectoryState, branch: string, skipUncommitted = false) {
     if (switching.has(directory) || isAgentActive(directory, state.branchStatus?.root ?? directory, "Can't push now")) return
     state.pushing = true
-    const result = await branchCall<{ url: string; uncommittedFiles: number }>(directory, "pushBranch", { branch }, PUSH_TIMEOUT_SECONDS)
+    const result = await branchCall<{ url?: string; uncommittedFiles: number }>(directory, "pushBranch", { branch, skipUncommitted }, PUSH_TIMEOUT_SECONDS)
     state.pushing = false
     changed.Fire()
     if (result.tag === "error") Toast.Error(`Could not push ${branch}`, result.message)
     if (result.tag !== "ready") return
     const { url, uncommittedFiles } = result.value
+    if (!url) {
+      const isOne = uncommittedFiles === 1
+      const confirmed = await Dialog.ConfirmAsync({
+        title: isOne ? "1 file isn't committed" : `${uncommittedFiles} files aren't committed`,
+        body: `${isOne ? "It" : "They"} won't be in the pull request. To include ${isOne ? "it" : "them"}, commit first, or choose Create with OpenCode instead.`,
+        confirmLabel: "Push anyway",
+      })
+      if (confirmed) await pushAndCreate(directory, state, branch, true)
+      return
+    }
     state.awaitingPullRequest = true
     openUrl(url)
-    if (uncommittedFiles)
-      Toast.Info(`Pushed ${branch} without your uncommitted changes`, `${uncommittedFiles} ${uncommittedFiles === 1 ? "file is" : "files are"} not in the pull request yet.`)
     loadBranchStatus(directory, state)
   }
 
