@@ -73,7 +73,7 @@ function branchButton(view: View, branch: string, disabled: boolean, onPress: ()
       gap: 4,
       align: "center",
       radius: 6,
-      border: "border-base",
+      border: "border-strong",
       hover: disabled ? undefined : "surface-hover",
       opacity: disabled ? 0.5 : 1,
       role: "button",
