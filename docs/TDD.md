@@ -402,7 +402,7 @@ One button between **Review in OpenCode** and **Open in Browser** merges the PR 
 - **Afterwards**: once GitHub's page was opened, the panel looks for the PR each time Desktop's window gets focus, until it finds one or the user switches branches. A PR that OpenCode created shows after **Refresh**, or when the list reloads.
 
 ### 6.10 Deleting Branches
-- **Menu**: **Delete branches…** at the end of the branch menu, when there is another local branch. It opens a second menu instead of a submenu, as a submenu can't load when it opens and the lookup on GitHub would slow down every opening of the branch menu.
+- **Dialog**: **Delete branches…** at the end of the branch menu, when there is another local branch, opens a dialog (`ctx.AddDialog`). It opens right away and asks GitHub while it is open, so the branch menu stays fast.
 - **Which branches**:
 
   | Branch | Listed |
@@ -412,11 +412,11 @@ One button between **Review in OpenCode** and **Open in Browser** merges the PR 
   | It has commits that are nowhere else, or only on its own pushed copy | No |
   | The current branch, the default branch, or one open in another worktree | No |
 
-- **All merged branches**: at the top when there are at least two. It covers the merged ones in the menu, and leaves out those without commits of their own, as one may have just been created to start on.
-- **Confirmation**: always, naming every branch.
-- **Safety**: the merged PRs are looked up again, and the local checks run again before each branch, one after the other. So of two branches that alone have the same commits, the last one is kept. A branch that changed since the menu opened is kept too. When the lookup fails, such as offline, nothing is deleted.
+- **Choosing**: a checkbox for each branch. Merged ones are ticked, and those without commits of their own aren't, as one may have just been created to start on.
+- **Confirmation**: the ticked list and the button, such as **Delete 2 branches**. There is no second dialog.
+- **Safety**: the merged PRs are looked up again, and the local checks run again before each branch, one after the other. So of two branches that alone have the same commits, the last one is kept. A branch that changed since the dialog opened is kept too. When the lookup fails, such as offline, nothing is deleted.
 - **Deleting**: `git branch -D`, as `-d` doesn't recognise squash merges. It still refuses a branch that is being rebased. It changes no files, and nothing on GitHub.
-- **Afterwards**: a dialog lists the commit of each deleted branch, to restore it with `git branch <name> <commit>`, and why others were kept.
+- **Afterwards**: the same dialog lists the commit of each deleted branch, to restore it with `git branch <name> <commit>`, and why others were kept. If the user closed it meanwhile, a toast that stays open shows this instead.
 
 ---
 

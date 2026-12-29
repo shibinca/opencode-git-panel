@@ -4,6 +4,7 @@ import type {
   BranchStatus,
   CheckState,
   Comment,
+  DeletableBranch,
   FailedCheck,
   IssueDetail,
   IssueFilter,
@@ -91,8 +92,8 @@ function branchButton(view: View, branch: string, disabled: boolean, onPress: ()
   )
 }
 
-function count(number: number, thing: string): string {
-  return number === 1 ? `1 ${thing}` : `${number} ${thing}s`
+function count(number: number, thing: string, plural = `${thing}s`): string {
+  return number === 1 ? `1 ${thing}` : `${number} ${plural}`
 }
 
 /** Shown when the branch is behind its remote branch. With local commits too, a pull would need a merge, so it only says so. */
@@ -751,4 +752,66 @@ export function diffTab(diff: DiffDocument, omittedFiles: number): (UiNode | nul
     ui.text("Click a file name to collapse or expand it.", { w: "full", px: 16, py: 4, size: 12, color: "text-weaker" }),
     ui.diffView({ key: "diff", diff, mode: "unified", w: "full", grow: 1, minH: 0 }),
   ]
+}
+
+export type DeletionView =
+  | { tag: "loading" }
+  | { tag: "error"; message: string }
+  /** `selected` has the names of the ticked branches. */
+  | { tag: "ready"; branches: DeletableBranch[]; hasMore: boolean; selected: Set<string>; deleting: boolean }
+  | { tag: "done"; title: string; body: string }
+
+function deletionBody(view: View, state: DeletionView, onToggle: (branch: string) => void): UiNode[] {
+  const text = (content: string) => ui.text(content, { w: "full", size: 12, color: "text-weak", wrap: true, selectable: true })
+  if (state.tag === "loading") return [ui.row({ w: "full", gap: 8, align: "center" }, [ui.loader({ size: 14, label: "Loading" }), ui.text("Checking which branches are merged…", { grow: 1, shrink: true, size: 12, color: "text-weak" })])]
+  if (state.tag === "error") return [text(state.message)]
+  if (state.tag === "done") return [ui.col({ w: "full", maxH: 320, scrollY: true }, [text(state.body)])]
+  const { branches, hasMore, selected, deleting } = state
+  if (!branches.length) return [text("No branches to delete. The others are in use, or have commits that aren't merged or on another branch.")]
+  return [
+    text("These local branches can be deleted without losing commits. Nothing on GitHub is deleted."),
+    ui.col(
+      { key: "branches", w: "full", maxH: 320, scrollY: true, gap: 12 },
+      branches.map(({ branch, pullRequest }) =>
+        ui.checkbox({
+          key: branch,
+          w: "full",
+          text: branch,
+          description: pullRequest ? `Merged in #${pullRequest}` : "No commits of its own",
+          checked: selected.has(branch),
+          disabled: deleting,
+          onChange: view.Handler(() => onToggle(branch)),
+        }),
+      ),
+    ),
+    ...(hasMore ? [text(`Only ${branches.length} branches are shown. Delete some to see the others.`)] : []),
+  ]
+}
+
+/** One dialog from loading to the result, so choosing, confirming and reading the commits happen in one place. */
+export function deletionDialog(
+  view: View,
+  state: DeletionView,
+  props: { onToggle: (branch: string) => void; onDelete: () => void; onClose: () => void },
+): UiNode {
+  const canDelete = state.tag === "ready" && state.branches.length > 0
+  const size = canDelete ? state.selected.size : 0
+  return ui.col({ w: "full" }, [
+    ui.dialogHeader({ title: state.tag === "done" ? state.title : "Delete branches" }),
+    ui.col({ w: "full", px: 16, py: 8, gap: 12 }, deletionBody(view, state, props.onToggle)),
+    ui.row({ w: "full", pad: 16, gap: 8 }, [
+      ui.spacer(),
+      ui.button({ key: "close", text: canDelete ? "Cancel" : "Close", variant: "neutral", autofocus: true, disabled: canDelete && state.deleting, onPress: view.Handler(props.onClose) }),
+      canDelete
+        ? ui.button({
+            key: "delete",
+            text: size ? `Delete ${count(size, "branch", "branches")}` : "Delete",
+            variant: "danger",
+            loading: state.deleting,
+            disabled: !size,
+            onPress: view.Handler(props.onDelete),
+          })
+        : null,
+    ]),
+  ])
 }

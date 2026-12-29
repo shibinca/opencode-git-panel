@@ -5,7 +5,6 @@ import type {
   BranchPullRequest,
   BranchStart,
   BranchStatus,
-  DeletableBranch,
   DeletableBranches,
   DeleteResult,
   IssueDetail,
@@ -32,6 +31,7 @@ import {
   branchShortcut,
   conversation,
   createShortcut,
+  deletionDialog,
   diffTab,
   filterBar,
   header,
@@ -44,6 +44,7 @@ import {
   searchField,
   sectionTabs,
 } from "./views"
+import type { DeletionView } from "./views"
 
 type Load<T> = { tag: "loading" } | { tag: "ready"; value: T } | { tag: "error"; message: string }
 
@@ -101,6 +102,9 @@ type DirectoryState = {
   selectedIssue?: SelectedIssue
 }
 
+/** What the dialog for deleting branches shows. Opening it again starts a new one, so an older load or deletion can't change it. */
+type Deletion = { directory: string; view: DeletionView }
+
 /**
  * The raw body of an RPC call: `{ output }` on success, or `{ type, message }` for an RPC error.
  * Transport failures have no body and only set `res.error`.
@@ -124,7 +128,8 @@ const MAX_BLOCKING_FILES = 10
 const NEW_FROM_CURRENT = "new:current"
 const NEW_FROM_LATEST = "new:latest"
 const DELETE_BRANCHES = "delete:choose"
-const DELETE_MERGED = "delete:merged"
+
+const DELETE_DIALOG = "delete-branches"
 
 const STATUS_ACTIONS: StatusAction[] = ["ready", "draft", "close", "reopen"]
 
@@ -176,6 +181,7 @@ export default plugin.defineWindow((ctx) => {
   const posting = new Set<string>()
   /** Folders where the branches are being read, switched, pulled, pushed or deleted. */
   const switching = new Set<string>()
+  let deletion: Deletion | undefined
 
   async function call<T>(directory: string, method: string, input: object, timeout = RPC_TIMEOUT_SECONDS): Promise<Load<T>> {
     const send = () =>
@@ -555,7 +561,7 @@ export default plugin.defineWindow((ctx) => {
         ...(branches.some((branch) => branch !== current) ? [{ kind: "separator" } as const, { id: DELETE_BRANCHES, title: "Delete branches…" }] : []),
       ],
     })
-    if (picked === DELETE_BRANCHES) return chooseDeletion(directory)
+    if (picked === DELETE_BRANCHES) return openDeletion(directory)
     if (picked === NEW_FROM_CURRENT) return createBranch(directory, state, root, current ?? "the current commit", { from: "current", ...(current ? { branch: current } : {}) })
     if (picked === NEW_FROM_LATEST && latest) return createBranch(directory, state, root, `the latest ${latest.branch}`, latest)
     const remoteBranch = remoteBranches.find(({ id }) => id === picked)
@@ -563,47 +569,45 @@ export default plugin.defineWindow((ctx) => {
     else if (picked && picked !== current && branches.includes(picked)) await switchBranch(directory, state, root, picked)
   }
 
-  /** A menu of its own, as it has to ask GitHub first, which would slow down the list of branches. */
-  async function chooseDeletion(directory: string) {
-    if (switching.has(directory)) return
-    const list = await branchCall<DeletableBranches>(directory, "listDeletableBranches", {})
-    if (list.tag === "error") Toast.Error("Could not check which branches can be deleted", list.message)
-    // The user may have gone to another repository while it loaded.
-    if (list.tag !== "ready" || Sessions.Routed()?.directory !== directory) return
-    const { branches, hasMore } = list.value
-    if (!branches.length) return Toast.Info("No branches to delete", "The others have commits that aren't merged or on another branch, or are in use.")
-    const merged = branches.filter(({ pullRequest }) => pullRequest)
-    const picked = await Menu.OpenAsync({
-      anchorKey: BRANCH_MENU,
-      align: "end",
-      label: "Delete branches",
-      items: [
-        ...(merged.length > 1 ? [{ id: DELETE_MERGED, title: `All merged branches (${merged.length})…`, danger: true }, { kind: "separator" } as const] : []),
-        ...branches.map(({ branch, pullRequest }) => ({ id: branch, title: branch, detail: pullRequest ? `Merged in #${pullRequest}` : "No commits of its own" })),
-        ...(hasMore ? [{ title: `Only ${branches.length} branches are shown`, enabled: false }] : []),
-      ],
+  /** Opens right away and loads inside, as it has to ask GitHub which branches were merged. */
+  function openDeletion(directory: string) {
+    const opened: Deletion = { directory, view: { tag: "loading" } }
+    deletion = opened
+    Dialog.Open(DELETE_DIALOG)
+    changed.Fire()
+    task.spawn(async () => {
+      const list = await call<DeletableBranches>(directory, "listDeletableBranches", {})
+      // Don't tick the ones without commits of their own, as one may have just been created to start on.
+      if (list.tag === "ready")
+        opened.view = {
+          tag: "ready",
+          ...list.value,
+          selected: new Set(list.value.branches.filter(({ pullRequest }) => pullRequest).map(({ branch }) => branch)),
+          deleting: false,
+        }
+      else if (list.tag === "error") opened.view = list
+      changed.Fire()
     })
-    const chosen = picked === DELETE_MERGED ? merged : branches.filter(({ branch }) => branch === picked)
-    if (chosen.length) await deleteBranches(directory, chosen)
   }
 
-  async function deleteBranches(directory: string, branches: DeletableBranch[]) {
-    const [{ branch, pullRequest }] = branches
-    const reason = pullRequest ? `Its pull request #${pullRequest} is merged.` : "All its commits are also on another branch."
-    const isOne = branches.length === 1
-    const confirmed = await Dialog.ConfirmAsync({
-      title: isOne ? `Delete ${branch}?` : `Delete ${branches.length} merged branches?`,
-      body: `${isOne ? reason : branches.map((item) => `${item.branch} (#${item.pullRequest})`).join("\n")}\n\nThis only deletes the local ${isOne ? "branch" : "branches"}, and nothing on GitHub.`,
-      confirmLabel: isOne ? "Delete branch" : "Delete branches",
-      destructive: true,
-    })
-    if (!confirmed || switching.has(directory)) return
-    const result = await branchCall<DeleteResult>(directory, "deleteBranches", { branches: branches.map(({ branch, commit }) => ({ branch, commit })) })
-    if (result.tag === "error") Toast.Error(`Could not delete ${isOne ? branch : "the branches"}`, result.message)
-    if (result.tag !== "ready") return
-    const { title, body } = deleteReport(result.value)
-    // A dialog, as a toast could close before the user has copied a commit.
-    await Dialog.AlertAsync({ title, body })
+  /** The list with its ticks and the button is the confirmation. */
+  async function deleteSelected(opened: Deletion) {
+    const { directory, view } = opened
+    if (view.tag !== "ready" || view.deleting || !view.selected.size) return
+    // A pull can start just before the dialog opens.
+    if (switching.has(directory)) return void Toast.Info("Another branch command is still running", "Try again in a moment.")
+    view.deleting = true
+    const branches = view.branches.filter(({ branch }) => view.selected.has(branch)).map(({ branch, commit }) => ({ branch, commit }))
+    const result = await branchCall<DeleteResult>(directory, "deleteBranches", { branches })
+    if (result.tag === "loading") return
+    const report =
+      result.tag === "ready"
+        ? deleteReport(result.value)
+        : { title: "Could not delete the branches", body: `${result.message}\n\nOpen Delete branches again to see which ones are left.` }
+    opened.view = { tag: "done", ...report }
+    changed.Fire()
+    // The user closed the dialog meanwhile, but still needs the commits to restore a branch.
+    if (deletion !== opened || !Dialog.IsOpen(DELETE_DIALOG)) Toast.Show({ title: report.title, description: report.body, persistent: true })
   }
 
   /** Whether an agent works in this folder, as its files would change underneath it. Says so if there is one. */
@@ -1252,6 +1256,27 @@ export default plugin.defineWindow((ctx) => {
       const session = Sessions.Routed()
       if (link && session) task.spawn(() => openItemLink(session, link, href))
       else openUrl(href)
+    },
+  })
+
+  ctx.AddDialog({
+    id: DELETE_DIALOG,
+    title: "Delete branches",
+    render: (view) => {
+      // Also redraws when only the ticks change.
+      changed.Version()
+      const opened = deletion
+      if (!opened) return null
+      return deletionDialog(view, opened.view, {
+        onToggle: (branch) => {
+          if (opened.view.tag !== "ready") return
+          const { selected } = opened.view
+          if (!selected.delete(branch)) selected.add(branch)
+          changed.Fire()
+        },
+        onDelete: () => deleteSelected(opened),
+        onClose: () => Dialog.Close(),
+      })
     },
   })
 
