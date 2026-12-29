@@ -5,7 +5,6 @@ import {
   addComment,
   changePullRequestStatus,
   deleteComment,
-  getBranchPullRequest,
   getIssue,
   getPullRequest,
   getPullRequestDiff,
@@ -15,6 +14,7 @@ import {
   mergePullRequest,
   updateComment,
 } from "./providers/github.js"
+import { getBranchPullRequest, pushBranch } from "./providers/pull-request.js"
 import { GitPanelRpc } from "./rpc.js"
 import type { BranchStart, ErrorCode, IssueFilter, MergeMethod, PullRequestFilter, StatusAction } from "./types.js"
 
@@ -60,11 +60,11 @@ export default Plugin.define({
         const { branch } = input as { branch: string }
         return respond(context, async () => ({ blockedBy: await pullBranch(cwd, branch) }))
       },
-      getBranchPullRequest: (_input, context) =>
-        respond(context, async () => {
-          const pullRequest = await getBranchPullRequest(cwd)
-          return pullRequest ? { pullRequest } : {}
-        }),
+      pushBranch: (input, context) => {
+        const { branch, skipUncommitted } = input as { branch: string; skipUncommitted?: boolean }
+        return respond(context, () => pushBranch(cwd, branch, skipUncommitted))
+      },
+      getBranchPullRequest: (_input, context) => respond(context, () => getBranchPullRequest(cwd)),
       getPullRequest: (input, context) => {
         const { number } = input as { number: number }
         return respond(context, async () => ({ detail: await getPullRequest(cwd, number) }))

@@ -314,6 +314,16 @@ export async function getRemotes(cwd: string): Promise<string[]> {
   return parseRemotes(await run("git", ["remote", "-v"], cwd))
 }
 
+/** The Git remote that fetches from a GitHub repository, given as `owner/name`. */
+export async function findRemote(cwd: string, repository: string): Promise<string> {
+  // A remote can push to another repository than it fetches from.
+  const fetchLines = (await run("git", ["remote", "-v"], cwd)).split(/\r?\n/).filter((line) => line.includes(" (fetch)"))
+  // A renamed repository can still have its old name here, but a single remote can only be that one.
+  const line = fetchLines.length === 1 ? fetchLines[0] : fetchLines.find((line) => parseRemotes(line).includes(repository.toLowerCase()))
+  if (!line) throw new GitPanelError("command_failed", `No Git remote of this folder points to ${repository}.`)
+  return line.split("\t")[0]
+}
+
 /** Adds the current branch while a list loads, so it is never out of date and costs no extra time. */
 async function withBranch(cwd: string, repo: RepoInfo, list: Promise<string>): Promise<{ repo: RepoInfo; json: string }> {
   const [json, branch] = await Promise.all([list, run("git", ["branch", "--show-current"], cwd)])
@@ -401,18 +411,6 @@ export async function deleteComment(cwd: string, id: number): Promise<void> {
 export function parseBranchPullRequest(json: string, branch: string): BranchPullRequest | undefined {
   const { number, title, url, state } = JSON.parse(json)
   return state === "OPEN" ? { branch, number, title, url } : undefined
-}
-
-/** Without a number, `gh pr view` finds the current branch's pull request and tells apart branches of forks with the same name. */
-export async function getBranchPullRequest(cwd: string): Promise<BranchPullRequest | undefined> {
-  const branch = (await run("git", ["branch", "--show-current"], cwd)).trim()
-  if (!branch) return
-  try {
-    return parseBranchPullRequest(await run("gh", ["pr", "view", "--json", "number,title,url,state"], cwd), branch)
-  } catch (error) {
-    if (error instanceof GitPanelError && error.message.startsWith("no pull requests found")) return
-    throw error
-  }
 }
 
 export async function getPullRequest(cwd: string, number: number): Promise<PullRequestDetail> {

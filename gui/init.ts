@@ -21,12 +21,14 @@ import { actionChoices, conflictPrompt, excerpt, isBranchOf, isInFolder, isInRep
 import {
   ACTION_MENU,
   BRANCH_MENU,
+  CREATE_MENU,
   ISSUE_FILTERS,
   MERGE_LABELS,
   PULL_REQUEST_FILTERS,
   STATUS_LABELS,
   branchShortcut,
   conversation,
+  createShortcut,
   diffTab,
   filterBar,
   header,
@@ -71,7 +73,13 @@ type DirectoryState = {
   listLoad?: ListLoad
   /** The current branch's open pull request. Loaded beside the list, as it takes longer. */
   branchPullRequest?: BranchPullRequest
-  /** The latest lookup of it. An older one drops its result. */
+  /** The current branch, when it has commits but no open pull request. */
+  createFrom?: string
+  /** That branch is being pushed, before GitHub's page opens. */
+  pushing?: boolean
+  /** The branch whose page was opened on GitHub, as the user may be creating its pull request there. */
+  awaitingPullRequest?: string
+  /** The latest lookup of the branch's pull request. An older one drops its result. */
   branchLoad?: object
   /** How the current branch compares with its remote branch. */
   branchStatus?: BranchStatus
@@ -104,6 +112,9 @@ const STALE_MS = 30_000
 
 // The server allows 25 seconds per command and runs up to three in a row.
 const RPC_TIMEOUT_SECONDS = 90
+
+// A push first runs the user's own hooks, and the server gives it 5 minutes.
+const PUSH_TIMEOUT_SECONDS = 6 * 60
 
 const MAX_BLOCKING_FILES = 10
 // Menu items. A branch name can't contain a colon.
@@ -158,12 +169,12 @@ export default plugin.defineWindow((ctx) => {
   let activeDraft = ""
   /** Drafts, comments, merges and status changes on their way to GitHub. */
   const posting = new Set<string>()
-  /** Folders where the branches are being read, switched or pulled. */
+  /** Folders where the branches are being read, switched, pulled or pushed. */
   const switching = new Set<string>()
 
-  async function call<T>(directory: string, method: string, input: object): Promise<Load<T>> {
+  async function call<T>(directory: string, method: string, input: object, timeout = RPC_TIMEOUT_SECONDS): Promise<Load<T>> {
     const send = () =>
-      Server.RpcAsync<RpcBody<T>>("git-panel", method, input, { directory, timeout: RPC_TIMEOUT_SECONDS })
+      Server.RpcAsync<RpcBody<T>>("git-panel", method, input, { directory, timeout })
     try {
       let res = await send()
       // The server part is still loading the first time a folder is used.
@@ -183,9 +194,13 @@ export default plugin.defineWindow((ctx) => {
     const load = {}
     state.branchLoad = load
     task.spawn(async () => {
-      const result = await call<{ pullRequest?: BranchPullRequest }>(directory, "getBranchPullRequest", {})
+      const result = await call<{ pullRequest?: BranchPullRequest; createFrom?: string }>(directory, "getBranchPullRequest", {})
       if (state.branchLoad !== load) return
-      state.branchPullRequest = result.tag === "ready" ? result.value.pullRequest : undefined
+      const { pullRequest, createFrom } = result.tag === "ready" ? result.value : {}
+      state.branchPullRequest = pullRequest
+      state.createFrom = createFrom
+      // It was created, or the branch changed, also outside the panel.
+      if (result.tag === "ready" && createFrom !== state.awaitingPullRequest) state.awaitingPullRequest = undefined
       changed.Fire()
     })
   }
@@ -402,6 +417,22 @@ export default plugin.defineWindow((ctx) => {
     changed.Fire()
   })
 
+  // Back from the browser, where the user may have created the pull request.
+  ctx.FocusChanged.Connect((focused) => {
+    if (!focused) return
+    states.forEach((state, directory) => {
+      if (state.awaitingPullRequest) loadList(directory, state, { quiet: state.list.tag === "ready" })
+    })
+  })
+
+  // Another session may have changed the branch or its pull request. Behind an open item, the list waits until the user goes back.
+  Sessions.RoutedChanged.Connect((session) => {
+    const state = session && states.get(session.directory)
+    if (!state || state.selected || state.selectedIssue || Layout.PanelState("main", session.id) === "closed") return
+    revisitList(session.directory, state)
+    changed.Fire()
+  })
+
   function openUrl(url: string) {
     if (isWebUrl(url)) System.OpenExternal(url)
     else Toast.Info("Only web links can be opened")
@@ -470,10 +501,10 @@ export default plugin.defineWindow((ctx) => {
   }
 
   /** Shows the folder as busy while a branch command runs. */
-  async function branchCall<T>(directory: string, method: string, input: object): Promise<Load<T>> {
+  async function branchCall<T>(directory: string, method: string, input: object, timeout?: number): Promise<Load<T>> {
     switching.add(directory)
     changed.Fire()
-    const result = await call<T>(directory, method, input)
+    const result = await call<T>(directory, method, input, timeout)
     switching.delete(directory)
     changed.Fire()
     return result
@@ -606,6 +637,48 @@ export default plugin.defineWindow((ctx) => {
     loadBranchStatus(directory, state)
     changed.Fire()
     Toast.Success(`Pulled ${behind} new ${behind === 1 ? "commit" : "commits"} into ${branch}`)
+  }
+
+  /** OpenCode or GitHub's own page creates the pull request, so the panel needs no form. */
+  async function chooseCreate(directory: string, state: DirectoryState, repo: RepoInfo, branch: string) {
+    const picked = await Menu.OpenAsync({
+      anchorKey: CREATE_MENU,
+      label: "Create pull request",
+      items: [
+        { id: "opencode", title: "Create with OpenCode" },
+        { id: "github", title: "Push and create on GitHub" },
+      ],
+    })
+    if (picked === "opencode")
+      askOpenCode(
+        `Commit any changes on \`${branch}\`, push it and create a pull request into \`${repo.defaultBranch}\` of ${repo.nameWithOwner}. Show me the title and description before creating it.`,
+      )
+    if (picked === "github") await pushAndCreate(directory, state, branch)
+  }
+
+  /** Asks first when there are uncommitted files, as they won't be in the pull request. */
+  async function pushAndCreate(directory: string, state: DirectoryState, branch: string, skipUncommitted = false) {
+    if (switching.has(directory) || isAgentActive(directory, state.branchStatus?.root ?? directory, "Can't push now")) return
+    state.pushing = true
+    const result = await branchCall<{ url?: string; uncommittedFiles: number }>(directory, "pushBranch", { branch, skipUncommitted }, PUSH_TIMEOUT_SECONDS)
+    state.pushing = false
+    changed.Fire()
+    if (result.tag === "error") Toast.Error(`Could not push ${branch}`, result.message)
+    if (result.tag !== "ready") return
+    const { url, uncommittedFiles } = result.value
+    if (!url) {
+      const isOne = uncommittedFiles === 1
+      const confirmed = await Dialog.ConfirmAsync({
+        title: isOne ? "1 file isn't committed" : `${uncommittedFiles} files aren't committed`,
+        body: `${isOne ? "It" : "They"} won't be in the pull request. To include ${isOne ? "it" : "them"}, commit first, or choose Create with OpenCode instead.`,
+        confirmLabel: "Push anyway",
+      })
+      if (confirmed) await pushAndCreate(directory, state, branch, true)
+      return
+    }
+    state.awaitingPullRequest = branch
+    openUrl(url)
+    loadBranchStatus(directory, state)
   }
 
   /** Says which changes are in the way. OpenCode can help, but the user edits and sends the prompt. */
@@ -966,7 +1039,7 @@ export default plugin.defineWindow((ctx) => {
   }
 
   function listView(view: View, directory: string, state: DirectoryState, version: number): (UiNode | null)[] {
-    const { list, repo, branchPullRequest } = state
+    const { list, repo, branchPullRequest, createFrom } = state
     const onSelect = (number: number) => {
       loadDetail(directory, state, number)
       changed.Fire()
@@ -980,6 +1053,9 @@ export default plugin.defineWindow((ctx) => {
         changed.Fire()
       }),
       repo && branchPullRequest && isBranchOf(branchPullRequest, repo) ? branchShortcut(view, branchPullRequest, onSelect) : null,
+      repo && createFrom && createFrom === repo.currentBranch
+        ? createShortcut(view, createFrom, state.pushing ?? false, () => chooseCreate(directory, state, repo, createFrom))
+        : null,
       list.tag === "loading" ? message("Loading pull requests…") : null,
       list.tag === "error" ? message(list.message) : null,
       list.tag === "ready" ? moreMessage(list.value, state.search) : null,

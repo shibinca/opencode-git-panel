@@ -126,12 +126,34 @@ export const GitPanelRpc = Rpc.define({
       },
       errors,
     },
-    /** Returns `{ pullRequest?: BranchPullRequest }`, empty when the current branch has no open pull request. */
+    /**
+     * Pushes `branch`, if it is still checked out. Returns `{ url?, uncommittedFiles }`: the web page to create its pull
+     * request on, and how many files are not committed. If there are any, it pushes nothing and leaves out `url`, unless
+     * `skipUncommitted` is set.
+     */
+    pushBranch: {
+      input: {
+        type: "object",
+        properties: { branch: { type: "string", minLength: 1 }, skipUncommitted: { type: "boolean" } },
+        required: ["branch"],
+        additionalProperties: false,
+      },
+      output: {
+        type: "object",
+        properties: { url: { type: "string" }, uncommittedFiles: { type: "integer" } },
+        required: ["uncommittedFiles"],
+      },
+      errors,
+    },
+    /**
+     * Returns `{ pullRequest?: BranchPullRequest, createFrom?: string }`. `createFrom` is the current branch when it has no
+     * open pull request but has commits for one.
+     */
     getBranchPullRequest: {
       input: noData,
       output: {
         type: "object",
-        properties: { pullRequest: { type: "object" } },
+        properties: { pullRequest: { type: "object" }, createFrom: { type: "string" } },
       },
       errors,
     },

@@ -2,7 +2,7 @@ import { lstat } from "node:fs/promises"
 import { join } from "node:path"
 import type { BranchList, BranchStart, BranchStatus, RemoteBranch } from "../types.js"
 import { GitPanelError, run } from "./exec.js"
-import { parseRemotes } from "./github.js"
+import { findRemote } from "./github.js"
 
 const MAX_BRANCHES = 20
 
@@ -36,7 +36,7 @@ export function parseBranches(output: string): Omit<BranchList, "root" | "remote
   }
 }
 
-function lines(output: string): string[] {
+export function lines(output: string): string[] {
   return output.split(/\r?\n/).filter(Boolean)
 }
 
@@ -142,7 +142,7 @@ export function overwrittenFiles(stderr: string): string[] {
 }
 
 /** Empty on a detached HEAD. */
-async function currentBranch(cwd: string): Promise<string> {
+export async function currentBranch(cwd: string): Promise<string> {
   return (await run("git", ["branch", "--show-current"], cwd)).trim()
 }
 
@@ -232,15 +232,9 @@ async function checkNewName(cwd: string, name: string): Promise<void> {
 
 /** Fetches a branch of a GitHub repository and returns its newest commit. */
 async function fetchLatest(cwd: string, repository: string, branch: string): Promise<string> {
-  const output = await run("git", ["remote", "-v"], cwd)
-  // A remote can push to another repository than it fetches from.
-  const fetchLines = lines(output).filter((line) => line.includes(" (fetch)"))
-  const remotes = fetchLines.map((line) => [line.split("\t")[0], line])
-  // A renamed repository can still have its old name here, but a single remote can only be that one.
-  const remote = remotes.length === 1 ? remotes[0] : remotes.find(([, line]) => parseRemotes(line).includes(repository.toLowerCase()))
-  if (!remote) throw new GitPanelError("command_failed", `No Git remote of this folder points to ${repository}.`)
-  const target = `refs/remotes/${remote[0]}/${branch}`
-  await run("git", [...SAFE_FETCH, "--", remote[0], `+refs/heads/${branch}:${target}`], cwd)
+  const remote = await findRemote(cwd, repository)
+  const target = `refs/remotes/${remote}/${branch}`
+  await run("git", [...SAFE_FETCH, "--", remote, `+refs/heads/${branch}:${target}`], cwd)
   return (await run("git", ["rev-parse", "--verify", `${target}^{commit}`], cwd)).trim()
 }
 

@@ -15,6 +15,8 @@ import {
   pullBranch,
   switchBranch,
 } from "../src/providers/git"
+import { createUrl, hasNewCommits, pushBranch, pushTarget, pushTo } from "../src/providers/pull-request"
+import type { RepoInfo } from "../src/types"
 
 // These run many Git commands, which start slowly on Windows.
 setDefaultTimeout(30_000)
@@ -440,5 +442,100 @@ describe("creating branches", () => {
     await expect(create("Main")).rejects.toThrow("already a branch named main")
     for (const name of ["my branch", "--force", "-f", "a..b", "@{-1}", "a:b", "x.lock", "HEAD"]) await expect(create(name)).rejects.toThrow("not a valid branch name")
     expect(await branches()).toBe("feature\nmain")
+  })
+})
+
+describe("starting pull requests", () => {
+  let folder = ""
+  let mine = ""
+  const repo: RepoInfo = {
+    host: "github.com",
+    nameWithOwner: "Acme/Widgets",
+    url: "https://github.com/Acme/Widgets",
+    defaultBranch: "main",
+    isPrivate: false,
+    issuesEnabled: true,
+    mergeMethods: [],
+  }
+  const git = async (cwd: string, ...args: string[]) =>
+    (await run("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", ...args], cwd)).trim()
+  const commit = (message: string) => git(mine, "commit", "--allow-empty", "-m", message)
+  const remoteRefs = () => git(join(folder, "acme/widgets.git"), "for-each-ref", "--format=%(refname) %(objectname)")
+
+  beforeEach(async () => {
+    folder = await mkdtemp(join(tmpdir(), "git-panel-"))
+    mine = join(folder, "mine")
+    // A local remote's last two folders are read as its owner and name.
+    await mkdir(join(folder, "acme"))
+    await git(folder, "init", "--bare", "-b", "main", "acme/widgets.git")
+    await git(folder, "clone", "acme/widgets.git", "mine")
+    await git(mine, "switch", "-C", "main")
+    await commit("base")
+    await git(mine, "push", "-u", "origin", "main")
+    await git(mine, "switch", "-c", "feature/new")
+  })
+
+  afterEach(() => rm(folder, { recursive: true, force: true }))
+
+  test("needs commits that were not merged yet", async () => {
+    expect(await hasNewCommits(mine, repo, "feature/new")).toBe(false)
+    await commit("one")
+    expect(await hasNewCommits(mine, repo, "feature/new")).toBe(true)
+    expect(await hasNewCommits(mine, repo, "main")).toBe(false)
+    const merged = await git(mine, "rev-parse", "HEAD")
+    expect(await hasNewCommits(mine, repo, "feature/new", merged)).toBe(false)
+    await commit("two")
+    expect(await hasNewCommits(mine, repo, "feature/new", merged)).toBe(true)
+  })
+
+  test("pushes to the fork, or where the settings say", async () => {
+    expect(await pushTarget(mine, repo, "feature/new")).toEqual({ remote: "origin" })
+    await git(mine, "remote", "rename", "origin", "upstream")
+    await git(mine, "remote", "add", "origin", "../me/widgets.git")
+    expect(await pushTarget(mine, repo, "feature/new")).toEqual({ remote: "origin", fork: "me/widgets" })
+    // Tracks a branch of another name, so that isn't where it goes.
+    await git(mine, "branch", "--set-upstream-to=upstream/main")
+    expect((await pushTarget(mine, repo, "feature/new")).remote).toBe("origin")
+    await git(mine, "config", "branch.feature/new.pushRemote", "upstream")
+    expect(await pushTarget(mine, repo, "feature/new")).toEqual({ remote: "upstream" })
+  })
+
+  test("pushes only this branch, and never with force", async () => {
+    await commit("one")
+    await git(mine, "tag", "-a", "v1", "-m", "v1")
+    await git(mine, "branch", "other")
+    await git(mine, "config", "push.followTags", "true")
+    await git(mine, "config", "push.default", "matching")
+    await git(mine, "config", "remote.origin.push", "+refs/heads/*:refs/heads/*")
+    await pushTo(mine, "origin", "feature/new")
+    const head = await git(mine, "rev-parse", "HEAD")
+    const pushed = await remoteRefs()
+    expect(pushed.split("\n")).toEqual([`refs/heads/feature/new ${head}`, expect.stringMatching(/^refs\/heads\/main /)])
+    expect(await git(mine, "rev-parse", "--abbrev-ref", "@{upstream}")).toBe("origin/feature/new")
+    // Nothing new to push is fine.
+    await pushTo(mine, "origin", "feature/new")
+
+    await git(mine, "commit", "--amend", "--allow-empty", "-m", "changed")
+    await expect(pushTo(mine, "origin", "feature/new")).rejects.toThrow("commits on GitHub that you don't have")
+    expect(await remoteRefs()).toBe(pushed)
+  })
+
+  test("pushes nothing while files are uncommitted, unless told to", async () => {
+    await commit("one")
+    await writeFile(join(mine, "staged.txt"), "a")
+    await git(mine, "add", "staged.txt")
+    await writeFile(join(mine, "untracked.txt"), "b")
+    // Would hide untracked files.
+    await git(mine, "config", "status.showUntrackedFiles", "no")
+    const before = await remoteRefs()
+    expect(await pushBranch(mine, "feature/new")).toEqual({ uncommittedFiles: 2 })
+    expect(await remoteRefs()).toBe(before)
+    expect(await git(mine, "status", "--porcelain", "--untracked-files=normal")).toBe("A  staged.txt\n?? untracked.txt")
+    await expect(pushBranch(mine, "other", true)).rejects.toThrow("no longer checked out")
+  })
+
+  test("fills in the branches on GitHub's page", () => {
+    expect(createUrl(repo, "feature/new")).toBe("https://github.com/Acme/Widgets/compare/main...feature/new?expand=1")
+    expect(createUrl(repo, "fix#1?", "me/widgets")).toBe("https://github.com/Acme/Widgets/compare/main...me:fix%231%3F?expand=1")
   })
 })

@@ -54,6 +54,9 @@ export const ACTION_MENU = "action-menu"
 /** The key of the branch button, which opens the list of branches. */
 export const BRANCH_MENU = "branch-menu"
 
+/** The key of the button that creates a pull request, which opens a menu. */
+export const CREATE_MENU = "create-menu"
+
 export function message(text: string): UiNode {
   return ui.text(text, { w: "full", px: 16, py: 12, color: "text-weak", wrap: true, selectable: true })
 }
@@ -292,12 +295,13 @@ function issueRow(view: View, issue: IssueSummary, onSelect: (number: number) =>
   )
 }
 
-/** A shortcut to the pull request of the current branch, in the blue of the selected tab's line. */
-export function branchShortcut(view: View, { number, title }: BranchPullRequest, onSelect: (number: number) => void): UiNode {
-  const text = `This branch: #${number} ${title}`
+/** A button above the list for the current branch, in the blue of the selected tab's line. With `menu`, the key of the menu it opens. While `busy`, it shows a spinner and can't be clicked. */
+function shortcut(view: View, text: string, help: string, onPress: () => void, { menu, busy = false }: { menu?: string; busy?: boolean } = {}): UiNode {
   return ui.row({ w: "full", px: 16, pb: 8 }, [
     ui.row(
       {
+        key: menu,
+        menuTrigger: menu !== undefined,
         shrink: true,
         maxW: 425,
         px: 10,
@@ -306,20 +310,30 @@ export function branchShortcut(view: View, { number, title }: BranchPullRequest,
         align: "center",
         radius: 6,
         border: "text-interactive",
-        hover: "surface-hover",
-        focusable: true,
+        hover: busy ? undefined : "surface-hover",
+        focusable: !busy,
+        disabled: busy,
         role: "button",
         label: text,
-        help: title,
-        onPress: view.Handler(() => onSelect(number)),
+        help,
+        onPress: view.Handler(onPress),
       },
       [
         ui.icon("branch", { size: 14, color: "text-interactive" }),
         ui.text(text, { shrink: true, weight: "medium", color: "text-strong", truncate: true }),
-        ui.icon("chevron-right", { size: 14, color: "text-interactive" }),
+        busy ? ui.loader({ size: 14, label: "Loading" }) : ui.icon(menu ? "chevron-down" : "chevron-right", { size: 14, color: "text-interactive" }),
       ],
     ),
   ])
+}
+
+export function branchShortcut(view: View, { number, title }: BranchPullRequest, onSelect: (number: number) => void): UiNode {
+  return shortcut(view, `This branch: #${number} ${title}`, title, () => onSelect(number))
+}
+
+/** Takes the place of `branchShortcut` when the branch has no pull request yet. */
+export function createShortcut(view: View, branch: string, pushing: boolean, onMenu: () => void): UiNode {
+  return shortcut(view, pushing ? `Pushing branch: ${branch}` : `Create PR from branch: ${branch}`, branch, onMenu, { menu: CREATE_MENU, busy: pushing })
 }
 
 export function pullRequestList(
