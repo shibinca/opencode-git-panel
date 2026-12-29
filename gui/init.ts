@@ -547,7 +547,8 @@ export default plugin.defineWindow((ctx) => {
               { kind: "separator" } as const,
               {
                 title: "Remote branches",
-                icon: "globe" as const,
+                // Desktop doesn't draw the icon of an item with a submenu yet (contract 1.22).
+                icon: "branch" as const,
                 children: [
                   ...remoteBranches.map(({ id, remote, branch }) => ({ id, title: `${remote}/${branch}` })),
                   ...(hasMoreRemote ? [{ title: `Only ${remoteBranches.length} branches are shown`, enabled: false }] : []),
@@ -1273,6 +1274,11 @@ export default plugin.defineWindow((ctx) => {
           if (opened.view.tag !== "ready") return
           const { selected } = opened.view
           if (!selected.delete(branch)) selected.add(branch)
+          changed.Fire()
+        },
+        onVisible: (last) => {
+          if (opened.view.tag !== "ready" || opened.view.lastVisible === last) return
+          opened.view.lastVisible = last
           changed.Fire()
         },
         onDelete: () => deleteSelected(opened),
