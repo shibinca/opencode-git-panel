@@ -7,9 +7,8 @@ const MAX_DELETABLE = 20
 
 type Ref = { ref: string; commit: string; symref: string; worktree: string }
 
-/** The local branches that may be deleted, apart from what their commits say, and the commits of every branch that counts as another one. */
-async function readBranches(cwd: string, repo: RepoInfo): Promise<{ candidates: { branch: string; commit: string }[]; tips: string[] }> {
-  // Of the remote branches, only the default one counts. A pushed copy of a branch is not another branch, and it can be gone from GitHub.
+/** The local branches that may be deleted, apart from what their commits say, and the latest commits of the default branch, here and on GitHub. */
+async function readBranches(cwd: string, repo: RepoInfo): Promise<{ candidates: { branch: string; commit: string }[]; defaults: string[] }> {
   const base = `refs/remotes/${await findRemote(cwd, repo.nameWithOwner)}/${repo.defaultBranch}`
   const format = "--format=%(refname)%09%(objectname)%09%(symref)%09%(worktreepath)"
   const [output, current] = await Promise.all([
@@ -28,21 +27,22 @@ async function readBranches(cwd: string, repo: RepoInfo): Promise<{ candidates: 
     .map(({ ref, commit }) => ({ branch: ref.slice("refs/heads/".length), commit }))
     // Where file names ignore case, the current branch can be checked out in another case, and then Git doesn't recognize it.
     .filter(({ branch }) => branch !== repo.defaultBranch && branch.toLowerCase() !== current.toLowerCase())
-  return { candidates, tips: refs.map(({ commit }) => commit) }
+  const defaults = refs.filter(({ ref }) => ref === base || ref === `refs/heads/${repo.defaultBranch}`).map(({ commit }) => commit)
+  return { candidates, defaults }
 }
 
 /** The branches that can be deleted without losing commits, the merged ones first. */
 export async function findDeletable(cwd: string, repo: RepoInfo, merged: MergedPullRequests): Promise<DeletableBranch[]> {
-  const { candidates, tips } = await readBranches(cwd, repo)
-  if (!candidates.length) return []
-  // The commits that no other commit in the list contains.
-  const independent = new Set(lines(await run("git", ["merge-base", "--independent", ...new Set(tips)], cwd)))
+  const { candidates, defaults } = await readBranches(cwd, repo)
+  // Only the default branch counts. A second branch at the same commit doesn't mean that the work in it is done.
+  const onDefault = new Set(
+    defaults.length ? lines(await run("git", ["for-each-ref", "--format=%(objectname)", ...defaults.map((commit) => `--merged=${commit}`), "refs/heads"], cwd)) : [],
+  )
   const found = candidates.flatMap(({ branch, commit }): DeletableBranch[] => {
     // The name alone could be an older pull request, or one from a fork.
     const pullRequest = merged.get(branch)?.find(({ headSha }) => headSha === commit)?.number
     if (pullRequest) return [{ branch, commit, pullRequest }]
-    const isElsewhere = !independent.has(commit) || tips.filter((tip) => tip === commit).length > 1
-    return isElsewhere ? [{ branch, commit }] : []
+    return onDefault.has(commit) ? [{ branch, commit }] : []
   })
   return [...found.filter(({ pullRequest }) => pullRequest), ...found.filter(({ pullRequest }) => !pullRequest)]
 }
@@ -55,7 +55,7 @@ export async function listDeletableBranches(cwd: string): Promise<DeletableBranc
   return { branches: found.slice(0, MAX_DELETABLE), hasMore: found.length > MAX_DELETABLE }
 }
 
-/** Deletes one after the other and checks again before each, as two branches can be the only ones with the same commits. */
+/** Checks again right before each deletion, as a branch can change while the others are deleted. */
 export async function deleteChecked(
   cwd: string,
   repo: RepoInfo,
@@ -66,7 +66,7 @@ export async function deleteChecked(
   for (const { branch, commit } of branches) {
     try {
       const found = (await findDeletable(cwd, repo, merged)).find((item) => item.branch === branch && item.commit === commit)
-      if (!found) throw new GitPanelError("command_failed", "It changed, or it can no longer be deleted without losing commits.")
+      if (!found) throw new GitPanelError("command_failed", "It changed, or it is in use now.")
       // `-d` doesn't recognize squash merges. `-D` still refuses a branch that a worktree uses, also during a rebase.
       await run("git", ["branch", "--quiet", "-D", "--", branch], cwd)
       result.deleted.push({ branch, commit })

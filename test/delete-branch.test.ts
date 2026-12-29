@@ -90,27 +90,23 @@ describe("deleting branches", () => {
     expect(await deletable()).toEqual(["unused"])
   })
 
-  test("doesn't count a pushed copy or another name for the branch as another branch", async () => {
-    await work("pushed")
-    await git("push", "-u", "origin", "pushed")
-    await work("named")
-    await git("symbolic-ref", "refs/heads/alias", "refs/heads/named")
+  test("leaves out unmerged work, even if it is pushed or another branch has it too", async () => {
+    await work("feature")
+    await git("push", "-u", "origin", "feature", "feature:copy")
+    await git("branch", "copy", "feature")
+    await git("symbolic-ref", "refs/heads/alias", "refs/heads/feature")
     expect(await deletable()).toEqual([])
+    // Also while the copy is checked out.
+    await git("switch", "copy")
+    expect(await deletable()).toEqual([])
+    const commit = await git("rev-parse", "feature")
+    expect(await deleteChecked(mine, repo, new Map(), [{ branch: "feature", commit }])).toMatchObject({ deleted: [], kept: [{ branch: "feature" }] })
   })
 
   test("counts the default branch on GitHub when the local one is behind", async () => {
     await work("landed")
     await git("push", "origin", "landed:main")
     expect(await deletable()).toEqual(["landed"])
-  })
-
-  test("keeps the last of two branches with the same commits", async () => {
-    const commit = await work("one")
-    await git("branch", "two", "one")
-    expect(await deletable()).toEqual(["one", "two"])
-    const result = await deleteChecked(mine, repo, new Map(), [{ branch: "one", commit }, { branch: "two", commit }])
-    expect(result).toEqual({ deleted: [{ branch: "one", commit }], kept: [{ branch: "two", reason: expect.stringContaining("losing commits") }] })
-    expect(await branches()).toEqual(["main", "two"])
   })
 
   test("keeps a branch that changed since the list opened, and goes on with the others", async () => {

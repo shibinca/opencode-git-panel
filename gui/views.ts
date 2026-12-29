@@ -815,7 +815,7 @@ function deletionBody(view: View, state: DeletionView, actions: DeletionActions)
   if (state.tag === "error") return [text(state.message)]
   if (state.tag === "done") return [ui.col({ w: "full", maxH: 320, scrollY: true }, [text(state.body)])]
   const { branches, hasMore } = state
-  if (!branches.length) return [text("No branches to delete. The others are in use, or have commits that aren't merged or on another branch.")]
+  if (!branches.length) return [text("No branches to delete. The others are in use, or have commits that aren't merged.")]
   return [
     text("These local branches can be deleted without losing commits. Nothing on GitHub is deleted."),
     ...deletionList(view, state, actions),

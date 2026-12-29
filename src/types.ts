@@ -154,7 +154,7 @@ export interface DeletableBranch {
   branch: string
   /** Its latest commit. It is only deleted if this is still the latest. */
   commit: string
-  /** The pull request that merged this commit. Without one, all its commits are also on another branch. */
+  /** The pull request that merged this commit. Without one, all its commits are on the default branch. */
   pullRequest?: number
 }
 

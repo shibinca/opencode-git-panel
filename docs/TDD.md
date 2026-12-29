@@ -408,13 +408,13 @@ One button between **Review in OpenCode** and **Open in Browser** merges the PR 
   | Branch | Listed |
   | --- | --- |
   | A merged PR has its name, and its latest commit is the one that was merged | Yes, as "Merged in #18" |
-  | All its commits are also on another local branch, or on GitHub's default branch as last fetched | Yes, as "No commits of its own" |
-  | It has commits that are nowhere else, or only on its own pushed copy | No |
+  | All its commits are on the default branch, here or on GitHub as last fetched | Yes, as "No commits of its own" |
+  | It has other commits, even if they are pushed or also on another branch | No |
   | The current branch, the default branch, or one open in another worktree | No |
 
 - **Choosing**: a checkbox for each branch. Merged ones are ticked, and those without commits of their own aren't, as one may have just been created to start on. With more than 6, the list scrolls, and a line below it says how many are further down.
 - **Confirmation**: the ticked list and the button, such as **Delete 2 branches**. There is no second dialog.
-- **Safety**: the merged PRs are looked up again, and the local checks run again before each branch, one after the other. So of two branches that alone have the same commits, the last one is kept. A branch that changed since the dialog opened is kept too. When the lookup fails, such as offline, nothing is deleted.
+- **Safety**: the merged PRs are looked up again, and the local checks run again before each branch. A branch that changed since the dialog opened is kept. When the lookup fails, such as offline, nothing is deleted.
 - **Deleting**: `git branch -D`, as `-d` doesn't recognise squash merges. It still refuses a branch that is being rebased. It changes no files, and nothing on GitHub.
 - **Afterwards**: the same dialog lists the commit of each deleted branch, to restore it with `git branch <name> <commit>`, and why others were kept. If the user closed it meanwhile, a toast that stays open shows this instead.
 
