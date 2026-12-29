@@ -5,6 +5,8 @@ import type {
   BranchPullRequest,
   BranchStart,
   BranchStatus,
+  DeletableBranches,
+  DeleteResult,
   IssueDetail,
   IssueFilter,
   IssueList,
@@ -17,7 +19,7 @@ import type {
   StatusAction,
 } from "../src/types"
 import type { ActionChoices, DetailTab, ItemLink, PullRequestAction, Section } from "./format"
-import { actionChoices, conflictPrompt, excerpt, isBranchOf, isInFolder, isInRepo, issueNote, isWebUrl, parseItemUrl, pullRequestNote } from "./format"
+import { actionChoices, conflictPrompt, deleteReport, excerpt, isBranchOf, isInFolder, isInRepo, issueNote, isWebUrl, parseItemUrl, pullRequestNote } from "./format"
 import {
   ACTION_MENU,
   BRANCH_MENU,
@@ -29,6 +31,7 @@ import {
   branchShortcut,
   conversation,
   createShortcut,
+  deletionDialog,
   diffTab,
   filterBar,
   header,
@@ -41,6 +44,7 @@ import {
   searchField,
   sectionTabs,
 } from "./views"
+import type { DeletionView } from "./views"
 
 type Load<T> = { tag: "loading" } | { tag: "ready"; value: T } | { tag: "error"; message: string }
 
@@ -98,6 +102,9 @@ type DirectoryState = {
   selectedIssue?: SelectedIssue
 }
 
+/** What the dialog for deleting branches shows. Opening it again starts a new one, so an older load or deletion can't change it. */
+type Deletion = { directory: string; view: DeletionView }
+
 /**
  * The raw body of an RPC call: `{ output }` on success, or `{ type, message }` for an RPC error.
  * Transport failures have no body and only set `res.error`.
@@ -120,6 +127,9 @@ const MAX_BLOCKING_FILES = 10
 // Menu items. A branch name can't contain a colon.
 const NEW_FROM_CURRENT = "new:current"
 const NEW_FROM_LATEST = "new:latest"
+const DELETE_BRANCHES = "delete:choose"
+
+const DELETE_DIALOG = "delete-branches"
 
 const STATUS_ACTIONS: StatusAction[] = ["ready", "draft", "close", "reopen"]
 
@@ -169,8 +179,9 @@ export default plugin.defineWindow((ctx) => {
   let activeDraft = ""
   /** Drafts, comments, merges and status changes on their way to GitHub. */
   const posting = new Set<string>()
-  /** Folders where the branches are being read, switched, pulled or pushed. */
+  /** Folders where the branches are being read, switched, pulled, pushed or deleted. */
   const switching = new Set<string>()
+  let deletion: Deletion | undefined
 
   async function call<T>(directory: string, method: string, input: object, timeout = RPC_TIMEOUT_SECONDS): Promise<Load<T>> {
     const send = () =>
@@ -536,6 +547,8 @@ export default plugin.defineWindow((ctx) => {
               { kind: "separator" } as const,
               {
                 title: "Remote branches",
+                // Desktop doesn't draw the icon of an item with a submenu yet (contract 1.22).
+                icon: "branch" as const,
                 children: [
                   ...remoteBranches.map(({ id, remote, branch }) => ({ id, title: `${remote}/${branch}` })),
                   ...(hasMoreRemote ? [{ title: `Only ${remoteBranches.length} branches are shown`, enabled: false }] : []),
@@ -544,16 +557,59 @@ export default plugin.defineWindow((ctx) => {
             ]
           : []),
         { kind: "separator" },
-        { id: NEW_FROM_CURRENT, title: `New branch from ${current ?? "current commit"}…` },
+        { id: NEW_FROM_CURRENT, icon: "plus", title: `New branch from ${current ?? "current commit"}…` },
         // On the default branch, Pull already gets the latest commits.
-        ...(latest ? [{ id: NEW_FROM_LATEST, title: `New branch from latest ${latest.branch}…` }] : []),
+        ...(latest ? [{ id: NEW_FROM_LATEST, icon: "plus", title: `New branch from latest ${latest.branch}…` }] : []),
+        ...(branches.some((branch) => branch !== current && branch !== repo?.defaultBranch) ? [{ kind: "separator" } as const, { id: DELETE_BRANCHES, icon: "trash", title: "Choose branches to delete…" }] : []),
       ],
     })
+    if (picked === DELETE_BRANCHES) return openDeletion(directory)
     if (picked === NEW_FROM_CURRENT) return createBranch(directory, state, root, current ?? "the current commit", { from: "current", ...(current ? { branch: current } : {}) })
     if (picked === NEW_FROM_LATEST && latest) return createBranch(directory, state, root, `the latest ${latest.branch}`, latest)
     const remoteBranch = remoteBranches.find(({ id }) => id === picked)
     if (remoteBranch) await switchBranch(directory, state, root, remoteBranch.branch, remoteBranch.remote)
     else if (picked && picked !== current && branches.includes(picked)) await switchBranch(directory, state, root, picked)
+  }
+
+  /** Opens right away and loads inside, as it has to ask GitHub which branches were merged. */
+  function openDeletion(directory: string) {
+    const opened: Deletion = { directory, view: { tag: "loading" } }
+    deletion = opened
+    Dialog.Open(DELETE_DIALOG)
+    changed.Fire()
+    task.spawn(async () => {
+      const list = await call<DeletableBranches>(directory, "listDeletableBranches", {})
+      // Don't tick the ones without commits of their own, as one may have just been created to start on.
+      if (list.tag === "ready")
+        opened.view = {
+          tag: "ready",
+          ...list.value,
+          selected: new Set(list.value.branches.filter(({ pullRequest }) => pullRequest).map(({ branch }) => branch)),
+          deleting: false,
+        }
+      else if (list.tag === "error") opened.view = list
+      changed.Fire()
+    })
+  }
+
+  /** The list with its ticks and the button is the confirmation. */
+  async function deleteSelected(opened: Deletion) {
+    const { directory, view } = opened
+    if (view.tag !== "ready" || view.deleting || !view.selected.size) return
+    // A pull can start just before the dialog opens.
+    if (switching.has(directory)) return void Toast.Info("Another branch command is still running", "Try again in a moment.")
+    view.deleting = true
+    const branches = view.branches.filter(({ branch }) => view.selected.has(branch)).map(({ branch, commit }) => ({ branch, commit }))
+    const result = await branchCall<DeleteResult>(directory, "deleteBranches", { branches })
+    if (result.tag === "loading") return
+    const report =
+      result.tag === "ready"
+        ? deleteReport(result.value)
+        : { title: "Could not delete the branches", body: `${result.message}\n\nOpen this again to see which ones are left.` }
+    opened.view = { tag: "done", ...report }
+    changed.Fire()
+    // The user closed the dialog meanwhile, but still needs the commits to restore a branch.
+    if (deletion !== opened || !Dialog.IsOpen(DELETE_DIALOG)) Toast.Show({ title: report.title, description: report.body, persistent: true })
   }
 
   /** Whether an agent works in this folder, as its files would change underneath it. Says so if there is one. */
@@ -1202,6 +1258,37 @@ export default plugin.defineWindow((ctx) => {
       const session = Sessions.Routed()
       if (link && session) task.spawn(() => openItemLink(session, link, href))
       else openUrl(href)
+    },
+  })
+
+  ctx.AddDialog({
+    id: DELETE_DIALOG,
+    title: "Delete branches",
+    render: (view) => {
+      // Also redraws when only the ticks change.
+      changed.Version()
+      const opened = deletion
+      if (!opened) return null
+      return deletionDialog(view, opened.view, {
+        onToggle: (branch) => {
+          if (opened.view.tag !== "ready" || opened.view.deleting) return
+          const { selected } = opened.view
+          if (!selected.delete(branch)) selected.add(branch)
+          changed.Fire()
+        },
+        onVisible: (last) => {
+          if (opened.view.tag !== "ready" || opened.view.lastVisible === last) return
+          opened.view.lastVisible = last
+          changed.Fire()
+        },
+        onScroll: (atEnd) => {
+          if (opened.view.tag !== "ready" || (opened.view.atEnd ?? false) === atEnd) return
+          opened.view.atEnd = atEnd
+          changed.Fire()
+        },
+        onDelete: () => deleteSelected(opened),
+        onClose: () => Dialog.Close(),
+      })
     },
   })
 

@@ -149,6 +149,28 @@ export interface BranchList {
   hasMoreRemote: boolean
 }
 
+/** A local branch that can be deleted without losing commits. */
+export interface DeletableBranch {
+  branch: string
+  /** Its latest commit. It is only deleted if this is still the latest. */
+  commit: string
+  /** The pull request that merged this commit. Without one, all its commits are on the default branch. */
+  pullRequest?: number
+}
+
+export interface DeletableBranches {
+  /** The ones with a merged pull request first, then those with the newest commits. */
+  branches: DeletableBranch[]
+  /** There are others that are not in `branches`. */
+  hasMore: boolean
+}
+
+export interface DeleteResult {
+  /** `commit` can be used to restore the branch. */
+  deleted: { branch: string; commit: string }[]
+  kept: { branch: string; reason: string }[]
+}
+
 /** How the checked-out branch compares with its remote branch. Both counts are 0 when it has none. */
 export interface BranchStatus {
   /** The top folder of the working tree. */

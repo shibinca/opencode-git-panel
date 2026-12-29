@@ -87,6 +87,9 @@ const MAX_DIFF_FILES = 64
 const MAX_DIFF_FILE_LINES = 10_000
 const MAX_DIFF_BYTES = 1_500_000
 
+// Branch names in one query. Windows limits the length of a command.
+const MERGED_LOOKUP_SIZE = 50
+
 function mergeMethods(repo: any): MergeMethod[] {
   if (!["ADMIN", "MAINTAIN", "WRITE"].includes(repo.viewerPermission)) return []
   const methods: MergeMethod[] = []
@@ -411,6 +414,35 @@ export async function deleteComment(cwd: string, id: number): Promise<void> {
 export function parseBranchPullRequest(json: string, branch: string): BranchPullRequest | undefined {
   const { number, title, url, state } = JSON.parse(json)
   return state === "OPEN" ? { branch, number, title, url } : undefined
+}
+
+/** The merged pull requests of each branch name, with the last commit that was merged. */
+export type MergedPullRequests = Map<string, { number: number; headSha: string }[]>
+
+export function parseMergedPullRequests(json: string, branches: string[]): MergedPullRequests {
+  const { repository } = JSON.parse(json).data
+  return new Map(
+    branches.map((branch, index) => [
+      branch,
+      repository[`b${index}`].nodes.map((node: any) => ({ number: node.number, headSha: node.headRefOid })),
+    ]),
+  )
+}
+
+/** Looks up many branches in one query, as each request takes about a second. */
+export async function mergedPullRequests(cwd: string, repo: RepoInfo, branches: string[]): Promise<MergedPullRequests> {
+  const [owner, name] = repo.nameWithOwner.split("/")
+  const lookUp = async (names: string[]) => {
+    const variables = names.map((_, index) => `, $b${index}: String!`).join("")
+    const fields = names.map((_, index) => `b${index}: pullRequests(headRefName: $b${index}, states: MERGED, first: 10, orderBy: { field: CREATED_AT, direction: DESC }) { nodes { number headRefOid } }`)
+    const query = `query($owner: String!, $name: String!${variables}) { repository(owner: $owner, name: $name) { ${fields.join("\n")} } }`
+    const values = names.flatMap((branch, index) => ["-f", `b${index}=${branch}`])
+    const args = ["api", "graphql", "--hostname", repo.host, "-f", `owner=${owner}`, "-f", `name=${name}`, ...values, "-f", `query=${query}`]
+    return parseMergedPullRequests(await run("gh", args, cwd), names)
+  }
+  const chunks: string[][] = []
+  for (let i = 0; i < branches.length; i += MERGED_LOOKUP_SIZE) chunks.push(branches.slice(i, i + MERGED_LOOKUP_SIZE))
+  return new Map((await Promise.all(chunks.map(lookUp))).flatMap((found) => [...found]))
 }
 
 export async function getPullRequest(cwd: string, number: number): Promise<PullRequestDetail> {

@@ -4,6 +4,7 @@ import type {
   BranchStatus,
   CheckState,
   Comment,
+  DeletableBranch,
   FailedCheck,
   IssueDetail,
   IssueFilter,
@@ -16,7 +17,7 @@ import type {
   StatusAction,
 } from "../src/types"
 import type { DetailTab, PullRequestAction, Section } from "./format"
-import { MAX_FAILED_CHECKS, commentContext, hasConflicts, isWebUrl, mergeBlocker, relativeTime } from "./format"
+import { MAX_FAILED_CHECKS, commentContext, hasConflicts, isWebUrl, mergeBlocker, relativeTime, rowsBelow } from "./format"
 
 const MAX_ROW_LABELS = 3
 
@@ -91,8 +92,8 @@ function branchButton(view: View, branch: string, disabled: boolean, onPress: ()
   )
 }
 
-function count(number: number, thing: string): string {
-  return number === 1 ? `1 ${thing}` : `${number} ${thing}s`
+function count(number: number, thing: string, plural = `${thing}s`): string {
+  return number === 1 ? `1 ${thing}` : `${number} ${plural}`
 }
 
 /** Shown when the branch is behind its remote branch. With local commits too, a pull would need a merge, so it only says so. */
@@ -751,4 +752,102 @@ export function diffTab(diff: DiffDocument, omittedFiles: number): (UiNode | nul
     ui.text("Click a file name to collapse or expand it.", { w: "full", px: 16, py: 4, size: 12, color: "text-weaker" }),
     ui.diffView({ key: "diff", diff, mode: "unified", w: "full", grow: 1, minH: 0 }),
   ]
+}
+
+export type DeletionView =
+  | { tag: "loading" }
+  | { tag: "error"; message: string }
+  /** `selected` has the names of the ticked branches. `lastVisible` is the index of the last row in view, also when it is cut off, once the list has reported it. */
+  | { tag: "ready"; branches: DeletableBranch[]; hasMore: boolean; selected: Set<string>; deleting: boolean; lastVisible?: number; atEnd?: boolean }
+  | { tag: "done"; title: string; body: string }
+
+type DeletionActions = { onToggle: (branch: string) => void; onVisible: (last: number) => void; onScroll: (atEnd: boolean) => void; onDelete: () => void; onClose: () => void }
+
+const DELETION_ROW_HEIGHT = 44
+const MAX_DELETION_ROWS = 6
+
+/** A long list ends in half a row, with a line below that counts the rest, as nothing else shows that it scrolls. */
+function deletionList(view: View, state: Extract<DeletionView, { tag: "ready" }>, { onToggle, onVisible, onScroll }: DeletionActions): UiNode[] {
+  const { branches, selected, deleting, lastVisible = MAX_DELETION_ROWS, atEnd = false } = state
+  const scrolls = branches.length > MAX_DELETION_ROWS
+  const below = rowsBelow(branches.length, lastVisible, atEnd)
+  return [
+    ui.virtualList({
+      key: "branches",
+      w: "full",
+      h: (scrolls ? MAX_DELETION_ROWS + 0.5 : branches.length) * DELETION_ROW_HEIGHT,
+      count: branches.length,
+      estimatedRowHeight: DELETION_ROW_HEIGHT,
+      version: `${deleting}:${[...selected].join(" ")}`,
+      rowKey: (index) => branches[index].branch,
+      onVisibleRows: view.Handler((event) => {
+        if (event.last !== undefined) onVisible(event.last)
+      }),
+      onScroll: view.Handler((event) => {
+        // Before the list is laid out, both can be 0.
+        if (event.y !== undefined && event.maxY) onScroll(event.y >= event.maxY - 1)
+      }),
+      renderRow: (index) => {
+        const { branch, pullRequest } = branches[index]
+        return ui.col({ w: "full", minH: DELETION_ROW_HEIGHT, justify: "center" }, [
+          ui.checkbox({
+            w: "full",
+            text: branch,
+            description: pullRequest ? `Merged in #${pullRequest}` : "No commits of its own",
+            surface: "layer-1",
+            checked: selected.has(branch),
+            disabled: deleting,
+            onChange: view.Handler(() => onToggle(branch)),
+          }),
+        ])
+      },
+    }),
+    // Stays at the end of the list, so the buttons don't move.
+    ...(scrolls
+      ? [
+          ui.row({ w: "full", gap: 4, align: "center" }, [
+            below > 0 ? ui.icon("chevron-down", { size: 14, color: "text-weak" }) : null,
+            ui.text(below > 0 ? `${below} more below. Scroll to see ${below === 1 ? "it" : "them"}.` : "End of the list", { size: 12, color: "text-weak" }),
+          ]),
+        ]
+      : []),
+  ]
+}
+
+function deletionBody(view: View, state: DeletionView, actions: DeletionActions): UiNode[] {
+  const text = (content: string) => ui.text(content, { w: "full", size: 12, color: "text-weak", wrap: true, selectable: true })
+  if (state.tag === "loading") return [ui.row({ w: "full", gap: 8, align: "center" }, [ui.loader({ size: 14, label: "Loading" }), ui.text("Checking which branches are merged…", { grow: 1, shrink: true, size: 12, color: "text-weak" })])]
+  if (state.tag === "error") return [text(state.message)]
+  if (state.tag === "done") return [ui.col({ w: "full", maxH: 320, scrollY: true }, [text(state.body)])]
+  const { branches, hasMore } = state
+  if (!branches.length) return [text("No branches to delete. The others are in use, or have commits that aren't merged.")]
+  return [
+    text("These local branches can be deleted without losing commits. Nothing on GitHub is deleted."),
+    ...deletionList(view, state, actions),
+    ...(hasMore ? [text(`Only ${branches.length} branches are shown. Delete some to see the others.`)] : []),
+  ]
+}
+
+/** One dialog from loading to the result, so choosing, confirming and reading the commits happen in one place. */
+export function deletionDialog(view: View, state: DeletionView, props: DeletionActions): UiNode {
+  const canDelete = state.tag === "ready" && state.branches.length > 0
+  const size = canDelete ? state.selected.size : 0
+  return ui.col({ w: "full" }, [
+    ui.dialogHeader({ title: state.tag === "done" ? state.title : "Delete branches" }),
+    ui.col({ w: "full", px: 16, py: 8, gap: 12 }, deletionBody(view, state, props)),
+    ui.row({ w: "full", pad: 16, gap: 8 }, [
+      ui.spacer(),
+      ui.button({ key: "close", text: canDelete ? "Cancel" : "Close", variant: "neutral", autofocus: true, disabled: canDelete && state.deleting, onPress: view.Handler(props.onClose) }),
+      canDelete
+        ? ui.button({
+            key: "delete",
+            text: size ? `Delete ${count(size, "branch", "branches")}` : "Delete",
+            variant: "danger",
+            loading: state.deleting,
+            disabled: !size,
+            onPress: view.Handler(props.onDelete),
+          })
+        : null,
+    ]),
+  ])
 }

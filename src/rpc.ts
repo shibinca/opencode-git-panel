@@ -126,6 +126,42 @@ export const GitPanelRpc = Rpc.define({
       },
       errors,
     },
+    /** Returns `DeletableBranches`. Asks GitHub which branches were merged, so it takes a second or more. */
+    listDeletableBranches: {
+      input: noData,
+      output: {
+        type: "object",
+        properties: { branches: { type: "array" }, hasMore: { type: "boolean" } },
+        required: ["branches", "hasMore"],
+      },
+      errors,
+    },
+    /** Deletes local branches that still are at `commit` and can still be deleted without losing commits. Returns `DeleteResult`. */
+    deleteBranches: {
+      input: {
+        type: "object",
+        properties: {
+          branches: {
+            type: "array",
+            minItems: 1,
+            items: {
+              type: "object",
+              properties: { branch: { type: "string", minLength: 1 }, commit: { type: "string", minLength: 40 } },
+              required: ["branch", "commit"],
+              additionalProperties: false,
+            },
+          },
+        },
+        required: ["branches"],
+        additionalProperties: false,
+      },
+      output: {
+        type: "object",
+        properties: { deleted: { type: "array" }, kept: { type: "array" } },
+        required: ["deleted", "kept"],
+      },
+      errors,
+    },
     /**
      * Pushes `branch`, if it is still checked out. Returns `{ url?, uncommittedFiles }`: the web page to create its pull
      * request on, and how many files are not committed. If there are any, it pushes nothing and leaves out `url`, unless
