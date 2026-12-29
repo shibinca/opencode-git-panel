@@ -96,7 +96,6 @@ bun test                # Run unit tests
 
 Ideas under consideration, with no promised dates:
 
-- A tab for Git branches
 - Other providers, such as GitLab
 
 Have another idea? [Open an issue](https://github.com/shibinca/opencode-git-panel/issues) first.
