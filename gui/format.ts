@@ -1,4 +1,4 @@
-import type { BranchPullRequest, Comment, IssueDetail, MergeMethod, PullRequestDetail, RepoInfo, StatusAction } from "../src/types"
+import type { BranchPullRequest, Comment, DeleteResult, IssueDetail, MergeMethod, PullRequestDetail, RepoInfo, StatusAction } from "../src/types"
 
 export type Section = "pull-requests" | "issues"
 export type DetailTab = "conversation" | "diff"
@@ -158,6 +158,18 @@ export function excerpt(text: string): string {
   // Spreading keeps emoji whole.
   const start = [...words.slice(0, 15).join(" ")].slice(0, 120).join("")
   return start.length < words.join(" ").length ? `${start}…` : start
+}
+
+/** What was deleted, with the commits to restore it from, and what was kept. */
+export function deleteReport({ deleted, kept }: DeleteResult): { title: string; body: string } {
+  const title = !deleted.length ? "Nothing was deleted" : deleted.length === 1 ? `Deleted ${deleted[0].branch}` : `Deleted ${deleted.length} branches`
+  const parts = [
+    ...(deleted.length
+      ? [deleted.map(({ branch, commit }) => `${branch}: ${commit.slice(0, 12)}`).join("\n"), "To restore one, run `git branch <name> <commit>`."]
+      : []),
+    ...(kept.length ? [`Kept:\n${kept.map(({ branch, reason }) => `${branch}: ${reason}`).join("\n")}`] : []),
+  ]
+  return { title, body: parts.join("\n\n") }
 }
 
 export type PullRequestAction = "merge" | StatusAction

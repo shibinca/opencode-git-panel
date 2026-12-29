@@ -34,13 +34,14 @@
 10. **PR status**: Mark a draft as ready for review, convert a PR to a draft, close it or reopen it (see §6.6).
 11. **Switch branches**: Switch the session's folder to another local or remote branch, or a new one, without ever discarding changes, and pull its new commits (see §6.8).
 12. **Start a PR**: Create the current branch's PR with OpenCode, or push the branch and open GitHub's page for it (see §6.9).
+13. **Delete branches**: Delete local branches that are merged or have no commits of their own, without ever losing commits (see §6.10).
 
 ### 1.2 Non-Goals
 Don't add these without an agreed issue.
 - **Split diff mode**: the panel shows a **unified diff only** (`ui.diffView({ diff, mode: "unified" })`), which fits comfortably in a 420pt side panel without requiring a separate file picker or widening the panel via `isWide`.
 - Fork repo switcher (the panel uses `gh repo set-default` / `upstream`).
 - Other write operations on GitHub: replying to a line of code, submitting reviews or approvals, editing or deleting review summaries and inline comments, editing titles or descriptions, closing or reopening issues, and creating issues.
-- Other Git operations: deleting, renaming or merging branches, checking out a PR, a UI for stashing, and a commit graph.
+- Other Git operations: renaming or merging branches, deleting the current branch, branches with unmerged work or branches on GitHub, checking out a PR, a UI for stashing, and a commit graph.
 - A form to write a PR in the panel. OpenCode and GitHub's own page do that better.
 - Merge extras: auto-merge, admin override, and editing the commit message.
 - Commenting on diff lines and sending those comments to OpenCode. Desktop's `Comments.Add` can attach a line comment to the composer, but `ui.diffView` offers no way to pick a line in a diff made with `Diff.FromPatch`. Revisit when Desktop adds that, rather than building our own diff view.
@@ -111,6 +112,7 @@ opencode-git-panel/
 │   ├── rpc.ts              # Typed RPC contract (Rpc.define, id: "git-panel")
 │   ├── types.ts            # Forge-neutral domain types
 │   └── providers/
+│       ├── delete-branch.ts # Finding and deleting branches that are no longer needed
 │       ├── exec.ts         # Runs `gh` and `git`, and classifies their errors
 │       ├── git.ts          # Listing, switching, fetching and pulling branches
 │       ├── github.ts       # GitHub functions backed by `gh`
@@ -122,8 +124,9 @@ opencode-git-panel/
 │   ├── views.ts            # UI for the header, lists, detail pages and diff
 │   └── format.ts           # Relative times, composer notes, link and merge checks, PR actions
 └── test/
+    ├── delete-branch.test.ts # In temporary repositories
     ├── format.test.ts
-    ├── git.test.ts         # The same, in temporary repositories
+    ├── git.test.ts         # Also in temporary repositories
     └── github.test.ts      # Parsing, diff limits, search and error classification
 ```
 
@@ -154,6 +157,8 @@ RPC ID: **`"git-panel"`**
 | `pullBranch` | `{ branch }` | `{ blockedBy }` | Fast-forwards to the commits fetched last, if `branch` is still checked out. `blockedBy` is as in `switchBranch`. |
 | `getBranchPullRequest` | `{}` | `{ pullRequest?, createFrom? }` | The current branch's open pull request (`branch`, `number`, `title`, `url`). Without one, `createFrom` is the branch if it has commits for one. Empty on a detached HEAD. |
 | `pushBranch` | `{ branch, skipUncommitted? }` | `{ url?, uncommittedFiles }` | Pushes `branch`, if it is still checked out, and returns the web page to create its pull request on. With uncommitted files it pushes nothing and leaves out `url`, unless `skipUncommitted` is set. |
+| `listDeletableBranches` | `{}` | `DeletableBranches` (`branches`, `hasMore`) | Up to 20 local branches that can be deleted without losing commits (`branch`, `commit`, `pullRequest?`), the merged ones first. Asks GitHub, so it takes a second or more. |
+| `deleteBranches` | `{ branches }` | `DeleteResult` (`deleted`, `kept`) | Deletes the given branches (`branch`, `commit`) after checking each again. `kept` has the reason for each one that wasn't deleted. |
 | `getPullRequest` | `{ number }` | `{ detail: PullRequestDetail }` | Description, check counts, failed checks, changed files and all comments. |
 | `getPullRequestDiff` | `{ number }` | `{ patch, omittedFiles }` | Net unified diff, without the files Desktop can't show (see §7). |
 | `listIssues` | `{ state, search?, force? }` | `IssueList` (`repo`, `items`, `hasMore`) | `state` is `open`, `closed` or `all`. When Issues are turned off, `items` is empty and `repo.issuesEnabled` is false. |
@@ -209,6 +214,7 @@ For `gh api graphql`, pass strings (owner, name, search text) with `-f`, because
 | List PRs or Issues | `gh api graphql --hostname <host> -f owner=<owner> -f name=<name> -f states[]=<STATE> -f query=...` | One GraphQL query with comment counts and, for PRs, the check rollup. Much smaller and faster than `gh pr list --json` or `gh issue list`. |
 | Search | `gh api graphql --hostname <host> -f searchQuery=... -f query=...` | Keeps only results of this repository and type, as the user can type any qualifier. |
 | Current branch's PR | `gh pr view --json number,title,url,state,headRefOid` | Runs in the folder, without `-R` or a number, so `gh` matches the branch and its owner. Closed and merged ones are dropped. A local branch with another name than the PR's can be missed. |
+| Merged PRs of branches | `gh api graphql --hostname <host> -f owner=<owner> -f name=<name> -f b0=<branch> ... -f query=...` | One query for up to 50 branches, each with its last 10 merged PRs and their latest commits. |
 | PR detail | `gh pr view <num> -R <repo> --json ...` and `gh api --hostname <host> repos/<owner>/<repo>/pulls/<num>/comments --paginate` | The second call gets inline code comments. All comments are merged, oldest first. |
 | PR checks | `gh pr checks <num> -R <repo> --json bucket,name,workflow,link` | Runs alongside PR detail. Unlike `gh pr view`, it leaves out older runs of a check that ran again. It fails when there are no checks, which counts as none. |
 | PR permissions | `gh api graphql --hostname <host> -f owner=<owner> -f name=<name> -F number=<num> -f query=...` | Runs alongside PR detail, as `gh pr view` can't return `viewerCanUpdate`, `viewerCanClose` and `viewerCanReopen`. |
@@ -395,11 +401,28 @@ One button between **Review in OpenCode** and **Open in Browser** merges the PR 
 - **Forks**: it pushes to `branch.<name>.pushRemote` or `remote.pushDefault` if set, then to where the branch already is, then to `origin`. The page is always of the repository that the panel shows.
 - **Afterwards**: once GitHub's page was opened, the panel looks for the PR each time Desktop's window gets focus, until it finds one or the user switches branches. A PR that OpenCode created shows after **Refresh**, or when the list reloads.
 
+### 6.10 Deleting Branches
+- **Menu**: **Delete branches…** at the end of the branch menu, when there is another local branch. It opens a second menu instead of a submenu, as a submenu can't load when it opens and the lookup on GitHub would slow down every opening of the branch menu.
+- **Which branches**:
+
+  | Branch | Listed |
+  | --- | --- |
+  | A merged PR has its name, and its latest commit is the one that was merged | Yes, as "Merged in #18" |
+  | All its commits are also on another local branch, or on GitHub's default branch as last fetched | Yes, as "No commits of its own" |
+  | It has commits that are nowhere else, or only on its own pushed copy | No |
+  | The current branch, the default branch, or one open in another worktree | No |
+
+- **All merged branches**: at the top when there are at least two. It covers the merged ones in the menu, and leaves out those without commits of their own, as one may have just been created to start on.
+- **Confirmation**: always, naming every branch.
+- **Safety**: the merged PRs are looked up again, and the local checks run again before each branch, one after the other. So of two branches that alone have the same commits, the last one is kept. A branch that changed since the menu opened is kept too. When the lookup fails, such as offline, nothing is deleted.
+- **Deleting**: `git branch -D`, as `-d` doesn't recognise squash merges. It still refuses a branch that is being rebased. It changes no files, and nothing on GitHub.
+- **Afterwards**: a dialog lists the commit of each deleted branch, to restore it with `git branch <name> <commit>`, and why others were kept.
+
 ---
 
 ## 7. Security, Performance & Edge Cases
 
-- **Writes are always deliberate**: comments, merges, status changes, switching or creating branches, pulling and pushing only follow a click by the user, and merging, closing and deleting also need a confirmation. A write that fails or times out is never retried automatically, because it may have reached GitHub.
+- **Writes are always deliberate**: comments, merges, status changes, switching, creating or deleting branches, pulling and pushing only follow a click by the user, and merging, closing and deleting also need a confirmation. A write that fails or times out is never retried automatically, because it may have reached GitHub.
 - **No shell injection**: Always call `execFile("gh", [...])` and `execFile("git", [...])` with argument arrays.
 - **Diff limits**: Desktop's `Diff.FromPatch()` throws above 64 files, 10,000 lines in one file, or 2 MiB. The server drops whole files that would exceed these limits (with a 1.5 MB total) and returns `omittedFiles`, so the patch always stays valid. GitHub itself refuses diffs above 300 files, which the panel shows as an error.
 - **Bounded composer notes**: Cap attached note payloads at ~12 KiB (up to 10 failed checks + body + up to 10 recent comments + changed file list). Failed checks come before the body, so a long one can't cut them off.

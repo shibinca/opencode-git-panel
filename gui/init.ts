@@ -5,6 +5,9 @@ import type {
   BranchPullRequest,
   BranchStart,
   BranchStatus,
+  DeletableBranch,
+  DeletableBranches,
+  DeleteResult,
   IssueDetail,
   IssueFilter,
   IssueList,
@@ -17,7 +20,7 @@ import type {
   StatusAction,
 } from "../src/types"
 import type { ActionChoices, DetailTab, ItemLink, PullRequestAction, Section } from "./format"
-import { actionChoices, conflictPrompt, excerpt, isBranchOf, isInFolder, isInRepo, issueNote, isWebUrl, parseItemUrl, pullRequestNote } from "./format"
+import { actionChoices, conflictPrompt, deleteReport, excerpt, isBranchOf, isInFolder, isInRepo, issueNote, isWebUrl, parseItemUrl, pullRequestNote } from "./format"
 import {
   ACTION_MENU,
   BRANCH_MENU,
@@ -120,6 +123,8 @@ const MAX_BLOCKING_FILES = 10
 // Menu items. A branch name can't contain a colon.
 const NEW_FROM_CURRENT = "new:current"
 const NEW_FROM_LATEST = "new:latest"
+const DELETE_BRANCHES = "delete:choose"
+const DELETE_MERGED = "delete:merged"
 
 const STATUS_ACTIONS: StatusAction[] = ["ready", "draft", "close", "reopen"]
 
@@ -169,7 +174,7 @@ export default plugin.defineWindow((ctx) => {
   let activeDraft = ""
   /** Drafts, comments, merges and status changes on their way to GitHub. */
   const posting = new Set<string>()
-  /** Folders where the branches are being read, switched, pulled or pushed. */
+  /** Folders where the branches are being read, switched, pulled, pushed or deleted. */
   const switching = new Set<string>()
 
   async function call<T>(directory: string, method: string, input: object, timeout = RPC_TIMEOUT_SECONDS): Promise<Load<T>> {
@@ -547,13 +552,58 @@ export default plugin.defineWindow((ctx) => {
         { id: NEW_FROM_CURRENT, title: `New branch from ${current ?? "current commit"}…` },
         // On the default branch, Pull already gets the latest commits.
         ...(latest ? [{ id: NEW_FROM_LATEST, title: `New branch from latest ${latest.branch}…` }] : []),
+        ...(branches.some((branch) => branch !== current) ? [{ kind: "separator" } as const, { id: DELETE_BRANCHES, title: "Delete branches…" }] : []),
       ],
     })
+    if (picked === DELETE_BRANCHES) return chooseDeletion(directory)
     if (picked === NEW_FROM_CURRENT) return createBranch(directory, state, root, current ?? "the current commit", { from: "current", ...(current ? { branch: current } : {}) })
     if (picked === NEW_FROM_LATEST && latest) return createBranch(directory, state, root, `the latest ${latest.branch}`, latest)
     const remoteBranch = remoteBranches.find(({ id }) => id === picked)
     if (remoteBranch) await switchBranch(directory, state, root, remoteBranch.branch, remoteBranch.remote)
     else if (picked && picked !== current && branches.includes(picked)) await switchBranch(directory, state, root, picked)
+  }
+
+  /** A menu of its own, as it has to ask GitHub first, which would slow down the list of branches. */
+  async function chooseDeletion(directory: string) {
+    if (switching.has(directory)) return
+    const list = await branchCall<DeletableBranches>(directory, "listDeletableBranches", {})
+    if (list.tag === "error") Toast.Error("Could not check which branches can be deleted", list.message)
+    // The user may have gone to another repository while it loaded.
+    if (list.tag !== "ready" || Sessions.Routed()?.directory !== directory) return
+    const { branches, hasMore } = list.value
+    if (!branches.length) return Toast.Info("No branches to delete", "The others have commits that aren't merged or on another branch, or are in use.")
+    const merged = branches.filter(({ pullRequest }) => pullRequest)
+    const picked = await Menu.OpenAsync({
+      anchorKey: BRANCH_MENU,
+      align: "end",
+      label: "Delete branches",
+      items: [
+        ...(merged.length > 1 ? [{ id: DELETE_MERGED, title: `All merged branches (${merged.length})…`, danger: true }, { kind: "separator" } as const] : []),
+        ...branches.map(({ branch, pullRequest }) => ({ id: branch, title: branch, detail: pullRequest ? `Merged in #${pullRequest}` : "No commits of its own" })),
+        ...(hasMore ? [{ title: `Only ${branches.length} branches are shown`, enabled: false }] : []),
+      ],
+    })
+    const chosen = picked === DELETE_MERGED ? merged : branches.filter(({ branch }) => branch === picked)
+    if (chosen.length) await deleteBranches(directory, chosen)
+  }
+
+  async function deleteBranches(directory: string, branches: DeletableBranch[]) {
+    const [{ branch, pullRequest }] = branches
+    const reason = pullRequest ? `Its pull request #${pullRequest} is merged.` : "All its commits are also on another branch."
+    const isOne = branches.length === 1
+    const confirmed = await Dialog.ConfirmAsync({
+      title: isOne ? `Delete ${branch}?` : `Delete ${branches.length} merged branches?`,
+      body: `${isOne ? reason : branches.map((item) => `${item.branch} (#${item.pullRequest})`).join("\n")}\n\nThis only deletes the local ${isOne ? "branch" : "branches"}, and nothing on GitHub.`,
+      confirmLabel: isOne ? "Delete branch" : "Delete branches",
+      destructive: true,
+    })
+    if (!confirmed || switching.has(directory)) return
+    const result = await branchCall<DeleteResult>(directory, "deleteBranches", { branches: branches.map(({ branch, commit }) => ({ branch, commit })) })
+    if (result.tag === "error") Toast.Error(`Could not delete ${isOne ? branch : "the branches"}`, result.message)
+    if (result.tag !== "ready") return
+    const { title, body } = deleteReport(result.value)
+    // A dialog, as a toast could close before the user has copied a commit.
+    await Dialog.AlertAsync({ title, body })
   }
 
   /** Whether an agent works in this folder, as its files would change underneath it. Says so if there is one. */

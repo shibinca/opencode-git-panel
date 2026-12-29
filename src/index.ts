@@ -1,4 +1,5 @@
 import { Plugin } from "@opencode/plugin"
+import { deleteBranches, listDeletableBranches } from "./providers/delete-branch.js"
 import { GitPanelError } from "./providers/exec.js"
 import { createBranch, fetchBranch, fetchRemoteBranches, listBranches, pullBranch, switchBranch } from "./providers/git.js"
 import {
@@ -59,6 +60,11 @@ export default Plugin.define({
       pullBranch: (input, context) => {
         const { branch } = input as { branch: string }
         return respond(context, async () => ({ blockedBy: await pullBranch(cwd, branch) }))
+      },
+      listDeletableBranches: (_input, context) => respond(context, () => listDeletableBranches(cwd)),
+      deleteBranches: (input, context) => {
+        const { branches } = input as { branches: { branch: string; commit: string }[] }
+        return respond(context, () => deleteBranches(cwd, branches))
       },
       pushBranch: (input, context) => {
         const { branch, skipUncommitted } = input as { branch: string; skipUncommitted?: boolean }
