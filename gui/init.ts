@@ -560,7 +560,7 @@ export default plugin.defineWindow((ctx) => {
         { id: NEW_FROM_CURRENT, icon: "plus", title: `New branch from ${current ?? "current commit"}…` },
         // On the default branch, Pull already gets the latest commits.
         ...(latest ? [{ id: NEW_FROM_LATEST, icon: "plus", title: `New branch from latest ${latest.branch}…` }] : []),
-        ...(branches.some((branch) => branch !== current) ? [{ kind: "separator" } as const, { id: DELETE_BRANCHES, icon: "trash", title: "Choose branches to delete…" }] : []),
+        ...(branches.some((branch) => branch !== current && branch !== repo?.defaultBranch) ? [{ kind: "separator" } as const, { id: DELETE_BRANCHES, icon: "trash", title: "Choose branches to delete…" }] : []),
       ],
     })
     if (picked === DELETE_BRANCHES) return openDeletion(directory)
@@ -1271,7 +1271,7 @@ export default plugin.defineWindow((ctx) => {
       if (!opened) return null
       return deletionDialog(view, opened.view, {
         onToggle: (branch) => {
-          if (opened.view.tag !== "ready") return
+          if (opened.view.tag !== "ready" || opened.view.deleting) return
           const { selected } = opened.view
           if (!selected.delete(branch)) selected.add(branch)
           changed.Fire()
@@ -1279,6 +1279,11 @@ export default plugin.defineWindow((ctx) => {
         onVisible: (last) => {
           if (opened.view.tag !== "ready" || opened.view.lastVisible === last) return
           opened.view.lastVisible = last
+          changed.Fire()
+        },
+        onScroll: (atEnd) => {
+          if (opened.view.tag !== "ready" || (opened.view.atEnd ?? false) === atEnd) return
+          opened.view.atEnd = atEnd
           changed.Fire()
         },
         onDelete: () => deleteSelected(opened),

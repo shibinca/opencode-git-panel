@@ -250,6 +250,7 @@ Also:
 2. **Menu item (`ctx.AddMenuItem`)**: a `session.panel` item opens the panel, with `description: "PRs and Issues"` and `keybind: "git-panel.toggle"`, because a panel's own launcher can't show a shortcut.
 3. **Command (`ctx.AddCommand`)**: `id: "toggle"`, bound to `mod+shift+h` (Desktop already uses `mod+shift+g` and `mod+alt+g`), with `editable: true` so it also works while typing.
 4. **Link handler (`ctx.AddLinkHandler`)**: `id: "item"`, opens PR and Issue links in the panel (see §6.7).
+5. **Dialog (`ctx.AddDialog`)**: `id: "delete-branches"`, for choosing the branches to delete (see §6.10).
 
 ### 6.2 State & Reactivity (`gui/init.ts`)
 - State is kept per `directory` (`Map<string, DirectoryState>`), so switching session tabs preserves each repo's view.
@@ -402,7 +403,7 @@ One button between **Review in OpenCode** and **Open in Browser** merges the PR 
 - **Afterwards**: once GitHub's page was opened, the panel looks for the PR each time Desktop's window gets focus, until it finds one or the user switches branches. A PR that OpenCode created shows after **Refresh**, or when the list reloads.
 
 ### 6.10 Deleting Branches
-- **Dialog**: **Choose branches to delete…**, named so that it is clear that nothing is deleted yet, at the end of the branch menu, when there is another local branch, opens a dialog (`ctx.AddDialog`). It opens right away and asks GitHub while it is open, so the branch menu stays fast.
+- **Dialog**: **Choose branches to delete…**, named so that it is clear that nothing is deleted yet, at the end of the branch menu, when there is a local branch besides the current and the default one, opens a dialog (`ctx.AddDialog`). It opens right away and asks GitHub while it is open, so the branch menu stays fast.
 - **Which branches**:
 
   | Branch | Listed |

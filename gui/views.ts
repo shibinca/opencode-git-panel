@@ -17,7 +17,7 @@ import type {
   StatusAction,
 } from "../src/types"
 import type { DetailTab, PullRequestAction, Section } from "./format"
-import { MAX_FAILED_CHECKS, commentContext, hasConflicts, isWebUrl, mergeBlocker, relativeTime } from "./format"
+import { MAX_FAILED_CHECKS, commentContext, hasConflicts, isWebUrl, mergeBlocker, relativeTime, rowsBelow } from "./format"
 
 const MAX_ROW_LABELS = 3
 
@@ -757,20 +757,20 @@ export function diffTab(diff: DiffDocument, omittedFiles: number): (UiNode | nul
 export type DeletionView =
   | { tag: "loading" }
   | { tag: "error"; message: string }
-  /** `selected` has the names of the ticked branches. `lastVisible` is the index of the last row in view, once the list has reported it. */
-  | { tag: "ready"; branches: DeletableBranch[]; hasMore: boolean; selected: Set<string>; deleting: boolean; lastVisible?: number }
+  /** `selected` has the names of the ticked branches. `lastVisible` is the index of the last row in view, also when it is cut off, once the list has reported it. */
+  | { tag: "ready"; branches: DeletableBranch[]; hasMore: boolean; selected: Set<string>; deleting: boolean; lastVisible?: number; atEnd?: boolean }
   | { tag: "done"; title: string; body: string }
 
-type DeletionActions = { onToggle: (branch: string) => void; onVisible: (last: number) => void; onDelete: () => void; onClose: () => void }
+type DeletionActions = { onToggle: (branch: string) => void; onVisible: (last: number) => void; onScroll: (atEnd: boolean) => void; onDelete: () => void; onClose: () => void }
 
 const DELETION_ROW_HEIGHT = 44
 const MAX_DELETION_ROWS = 6
 
 /** A long list ends in half a row, with a line below that counts the rest, as nothing else shows that it scrolls. */
-function deletionList(view: View, state: Extract<DeletionView, { tag: "ready" }>, { onToggle, onVisible }: DeletionActions): UiNode[] {
-  const { branches, selected, deleting, lastVisible = MAX_DELETION_ROWS } = state
+function deletionList(view: View, state: Extract<DeletionView, { tag: "ready" }>, { onToggle, onVisible, onScroll }: DeletionActions): UiNode[] {
+  const { branches, selected, deleting, lastVisible = MAX_DELETION_ROWS, atEnd = false } = state
   const scrolls = branches.length > MAX_DELETION_ROWS
-  const below = branches.length - 1 - lastVisible
+  const below = rowsBelow(branches.length, lastVisible, atEnd)
   return [
     ui.virtualList({
       key: "branches",
@@ -783,6 +783,9 @@ function deletionList(view: View, state: Extract<DeletionView, { tag: "ready" }>
       onVisibleRows: view.Handler((event) => {
         if (event.last !== undefined) onVisible(event.last)
       }),
+      onScroll: view.Handler((event) => {
+        if (event.y !== undefined && event.maxY !== undefined) onScroll(event.y >= event.maxY - 1)
+      }),
       renderRow: (index) => {
         const { branch, pullRequest } = branches[index]
         return ui.col({ w: "full", minH: DELETION_ROW_HEIGHT, justify: "center" }, [
@@ -790,6 +793,7 @@ function deletionList(view: View, state: Extract<DeletionView, { tag: "ready" }>
             w: "full",
             text: branch,
             description: pullRequest ? `Merged in #${pullRequest}` : "No commits of its own",
+            surface: "layer-1",
             checked: selected.has(branch),
             disabled: deleting,
             onChange: view.Handler(() => onToggle(branch)),

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { deleteReport } from "../gui/format"
+import { deleteReport, rowsBelow } from "../gui/format"
 import { deleteChecked, findDeletable } from "../src/providers/delete-branch"
 import { run } from "../src/providers/exec"
 import { parseMergedPullRequests } from "../src/providers/github"
@@ -23,6 +23,14 @@ test("deleteReport names the commits and what was kept", () => {
   expect(report.body).toContain("one: 0123456789ab\n")
   expect(report.body).toEndWith("Kept:\ntwo: It changed.")
   expect(deleteReport({ deleted: [], kept: [{ branch: "two", reason: "It changed." }] })).toEqual({ title: "Nothing was deleted", body: "Kept:\ntwo: It changed." })
+})
+
+test("rowsBelow counts a cut-off last row until the end is reached", () => {
+  // Seven rows, the last one cut in half.
+  expect(rowsBelow(7, 6, false)).toBe(1)
+  expect(rowsBelow(12, 6, false)).toBe(6)
+  expect(rowsBelow(12, 11, false)).toBe(1)
+  expect(rowsBelow(12, 11, true)).toBe(0)
 })
 
 describe("deleting branches", () => {
@@ -47,7 +55,7 @@ describe("deleting branches", () => {
     await git("switch", "main")
     return git("rev-parse", branch)
   }
-  const deletable = async (merged = new Map()) => (await findDeletable(mine, repo, merged)).map(({ branch }) => branch).sort()
+  const deletable = async (merged = new Map()) => (await findDeletable(mine, repo, async () => merged)).map(({ branch }) => branch).sort()
 
   beforeEach(async () => {
     folder = await mkdtemp(join(tmpdir(), "git-panel-"))
@@ -67,7 +75,7 @@ describe("deleting branches", () => {
     const commit = await work("merged")
     await work("unmerged")
     await git("branch", "unused")
-    expect(await findDeletable(mine, repo, new Map([["merged", [{ number: 7, headSha: commit }]]]))).toEqual([
+    expect(await findDeletable(mine, repo, async () => new Map([["merged", [{ number: 7, headSha: commit }]]]))).toEqual([
       { branch: "merged", commit, pullRequest: 7 },
       { branch: "unused", commit: await git("rev-parse", "main") },
     ])
@@ -119,6 +127,11 @@ describe("deleting branches", () => {
     expect(result.deleted).toEqual([{ branch: "unused", commit: old }])
     expect(result.kept).toMatchObject([{ branch: "moved" }])
     expect(await branches()).toEqual(["main", "moved"])
+  })
+
+  test("offers no unmerged branch when the repository has no default branch", async () => {
+    await git("branch", "unused")
+    expect(await findDeletable(mine, { ...repo, defaultBranch: "" }, async () => new Map())).toEqual([])
   })
 
   test("changes no files and nothing on the remote", async () => {

@@ -172,6 +172,11 @@ export function deleteReport({ deleted, kept }: DeleteResult): { title: string; 
   return { title, body: parts.join("\n\n") }
 }
 
+/** How many rows of a scrolling list are still below. The last one in view can be cut off, so it counts until the end is reached. */
+export function rowsBelow(count: number, lastVisible: number, atEnd: boolean): number {
+  return atEnd ? 0 : Math.max(1, count - lastVisible)
+}
+
 export type PullRequestAction = "merge" | StatusAction
 
 /** What the action button does, and what its menu offers. Without a `main` action there is no button. */
