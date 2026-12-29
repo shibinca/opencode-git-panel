@@ -784,7 +784,8 @@ function deletionList(view: View, state: Extract<DeletionView, { tag: "ready" }>
         if (event.last !== undefined) onVisible(event.last)
       }),
       onScroll: view.Handler((event) => {
-        if (event.y !== undefined && event.maxY !== undefined) onScroll(event.y >= event.maxY - 1)
+        // Before the list is laid out, both can be 0.
+        if (event.y !== undefined && event.maxY) onScroll(event.y >= event.maxY - 1)
       }),
       renderRow: (index) => {
         const { branch, pullRequest } = branches[index]
