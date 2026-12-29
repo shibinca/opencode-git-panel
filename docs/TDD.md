@@ -356,7 +356,7 @@ One button between **Review in OpenCode** and **Open in Browser** merges the PR 
 - **What Desktop passes on**: only the `href`, so the session comes from `Sessions.Routed()`, and clicks with Shift, Ctrl or Alt also open the panel. It never offers middle-clicks to plugins, so they open the browser. It also offers links in Markdown files shown in its file viewer.
 
 ### 6.8 Switching, Creating & Pulling Branches
-- **Menu**: the branch button in the header lists the local branches from `listBranches`, read each time it opens. On a detached HEAD the button says "No branch" and still works.
+- **Menu**: the branch button in the header lists the local branches from `listBranches`, read each time it opens. On a detached HEAD the button says "No branch" and still works. The other items have an icon, to tell them apart from the branches, as a plugin can't set the colour of a menu item.
 - **Remote branches**: a submenu, left out when it would be empty. It hides pointers such as `origin/HEAD`, and branches whose name exists locally in any case. Branches deleted on the remote are hidden with `git ls-remote` instead of pruned, as pruning can remove the last reference to someone's commits.
 - **Switching to a remote branch**: `git switch --no-overwrite-ignore --create <branch> --track <ref>`, behind the same checks. Git creates the branch last, so a refused switch leaves none behind, and it fails if the name is taken.
 - **Switching**: `git switch --no-guess --no-overwrite-ignore <branch>` in `src/providers/git.ts`. Never `--force`, `--discard-changes` or `--merge`, and the panel never stashes.
@@ -402,7 +402,7 @@ One button between **Review in OpenCode** and **Open in Browser** merges the PR 
 - **Afterwards**: once GitHub's page was opened, the panel looks for the PR each time Desktop's window gets focus, until it finds one or the user switches branches. A PR that OpenCode created shows after **Refresh**, or when the list reloads.
 
 ### 6.10 Deleting Branches
-- **Dialog**: **Delete branches…** at the end of the branch menu, when there is another local branch, opens a dialog (`ctx.AddDialog`). It opens right away and asks GitHub while it is open, so the branch menu stays fast.
+- **Dialog**: **Choose branches to delete…**, named so that it is clear that nothing is deleted yet, at the end of the branch menu, when there is another local branch, opens a dialog (`ctx.AddDialog`). It opens right away and asks GitHub while it is open, so the branch menu stays fast.
 - **Which branches**:
 
   | Branch | Listed |

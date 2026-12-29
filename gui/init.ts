@@ -547,6 +547,7 @@ export default plugin.defineWindow((ctx) => {
               { kind: "separator" } as const,
               {
                 title: "Remote branches",
+                icon: "globe" as const,
                 children: [
                   ...remoteBranches.map(({ id, remote, branch }) => ({ id, title: `${remote}/${branch}` })),
                   ...(hasMoreRemote ? [{ title: `Only ${remoteBranches.length} branches are shown`, enabled: false }] : []),
@@ -555,10 +556,10 @@ export default plugin.defineWindow((ctx) => {
             ]
           : []),
         { kind: "separator" },
-        { id: NEW_FROM_CURRENT, title: `New branch from ${current ?? "current commit"}…` },
+        { id: NEW_FROM_CURRENT, icon: "plus", title: `New branch from ${current ?? "current commit"}…` },
         // On the default branch, Pull already gets the latest commits.
-        ...(latest ? [{ id: NEW_FROM_LATEST, title: `New branch from latest ${latest.branch}…` }] : []),
-        ...(branches.some((branch) => branch !== current) ? [{ kind: "separator" } as const, { id: DELETE_BRANCHES, title: "Delete branches…" }] : []),
+        ...(latest ? [{ id: NEW_FROM_LATEST, icon: "plus", title: `New branch from latest ${latest.branch}…` }] : []),
+        ...(branches.some((branch) => branch !== current) ? [{ kind: "separator" } as const, { id: DELETE_BRANCHES, icon: "trash", title: "Choose branches to delete…" }] : []),
       ],
     })
     if (picked === DELETE_BRANCHES) return openDeletion(directory)
@@ -603,7 +604,7 @@ export default plugin.defineWindow((ctx) => {
     const report =
       result.tag === "ready"
         ? deleteReport(result.value)
-        : { title: "Could not delete the branches", body: `${result.message}\n\nOpen Delete branches again to see which ones are left.` }
+        : { title: "Could not delete the branches", body: `${result.message}\n\nOpen this again to see which ones are left.` }
     opened.view = { tag: "done", ...report }
     changed.Fire()
     // The user closed the dialog meanwhile, but still needs the commits to restore a branch.
