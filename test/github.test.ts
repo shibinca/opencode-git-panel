@@ -198,7 +198,7 @@ describe("issues", () => {
     updatedAt: "2026-01-02T00:00:00Z",
   }
 
-  const permissions = (allowed: object) => JSON.stringify({ data: { repository: { issueOrPullRequest: allowed } } })
+  const permissions = (allowed: object | null) => JSON.stringify({ data: { repository: { issueOrPullRequest: allowed } } })
 
   test("parses a list row", () => {
     const node = { ...base, author: null, comments: { totalCount: 2 }, labels: { nodes: [{ name: "bug" }] } }
@@ -250,7 +250,7 @@ describe("issues", () => {
   })
 
   test("offers only the status changes that fit and are allowed", () => {
-    const actions = (state: string, allowed: object) => {
+    const actions = (state: string, allowed: object | null) => {
       const data = { ...base, state, author: null, labels: [], assignees: [], comments: [] }
       return parseIssue(JSON.stringify(data), permissions(allowed)).statusActions
     }
@@ -261,6 +261,8 @@ describe("issues", () => {
     expect(actions("CLOSED", { ...all, viewerCanReopen: false })).toEqual([])
     // The number of a pull request.
     expect(actions("OPEN", {})).toEqual([])
+    expect(actions("MERGED", all)).toEqual([])
+    expect(actions("OPEN", null)).toEqual([])
   })
 })
 

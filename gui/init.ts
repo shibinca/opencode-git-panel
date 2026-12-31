@@ -955,7 +955,7 @@ export default plugin.defineWindow((ctx) => {
       anchorKey: ACTION_MENU,
       align: "end",
       label: "More actions",
-      items: actions.map((action) => ({ id: action, title: ISSUE_ACTION_LABELS[action], danger: true })),
+      items: actions.map((action) => ({ id: action, title: ISSUE_ACTION_LABELS[action], danger: action !== "reopen" })),
     })
     const action = actions.find((action) => action === picked)
     if (action) return changeIssueStatus(directory, state, issue, action)

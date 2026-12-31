@@ -293,8 +293,9 @@ export function parseIssueList(json: string): Omit<IssueList, "repo"> {
 }
 
 function issueActions(issue: any, permissions: any): IssueAction[] {
-  if (issue.state === "CLOSED") return permissions.viewerCanReopen ? ["reopen"] : []
-  return permissions.viewerCanClose ? ["close", "close-not-planned"] : []
+  if (issue.state === "CLOSED") return permissions?.viewerCanReopen ? ["reopen"] : []
+  if (issue.state !== "OPEN") return []
+  return permissions?.viewerCanClose ? ["close", "close-not-planned"] : []
 }
 
 export function parseIssue(json: string, permissionsJson: string): IssueDetail {
