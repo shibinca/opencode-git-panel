@@ -4,6 +4,7 @@ import { GitPanelError } from "./providers/exec.js"
 import { createBranch, fetchBranch, fetchRemoteBranches, listBranches, pullBranch, switchBranch } from "./providers/git.js"
 import {
   addComment,
+  changeIssueStatus,
   changePullRequestStatus,
   deleteComment,
   getIssue,
@@ -17,7 +18,7 @@ import {
 } from "./providers/github.js"
 import { getBranchPullRequest, pushBranch } from "./providers/pull-request.js"
 import { GitPanelRpc } from "./rpc.js"
-import type { BranchStart, ErrorCode, IssueFilter, MergeMethod, PullRequestFilter, StatusAction } from "./types.js"
+import type { BranchStart, ErrorCode, IssueAction, IssueFilter, MergeMethod, PullRequestFilter, StatusAction } from "./types.js"
 
 /** Turns a `GitPanelError` into a declared RPC error. */
 async function respond<T, E>(
@@ -98,6 +99,13 @@ export default Plugin.define({
         const { number, action } = input as { number: number; action: StatusAction }
         return respond(context, async () => {
           await changePullRequestStatus(cwd, number, action)
+          return {}
+        })
+      },
+      changeIssueStatus: (input, context) => {
+        const { number, action } = input as { number: number; action: IssueAction }
+        return respond(context, async () => {
+          await changeIssueStatus(cwd, number, action)
           return {}
         })
       },

@@ -7,6 +7,7 @@ import type {
   BranchStatus,
   DeletableBranches,
   DeleteResult,
+  IssueAction,
   IssueDetail,
   IssueFilter,
   IssueList,
@@ -24,6 +25,7 @@ import {
   ACTION_MENU,
   BRANCH_MENU,
   CREATE_MENU,
+  ISSUE_ACTION_LABELS,
   ISSUE_FILTERS,
   MERGE_LABELS,
   PULL_REQUEST_FILTERS,
@@ -138,6 +140,14 @@ const STATUS_DONE: Record<StatusAction, (item: string) => string> = {
   ready: (item) => `Marked ${item} as ready for review`,
   draft: (item) => `Converted ${item} to a draft`,
   close: (item) => `Closed ${item}`,
+  reopen: (item) => `Reopened ${item}`,
+}
+
+const ISSUE_ACTIONS: IssueAction[] = ["close", "close-not-planned", "reopen"]
+
+const ISSUE_DONE: Record<IssueAction, (item: string) => string> = {
+  close: (item) => `Closed ${item}`,
+  "close-not-planned": (item) => `Closed ${item} as not planned`,
   reopen: (item) => `Reopened ${item}`,
 }
 
@@ -871,7 +881,7 @@ export default plugin.defineWindow((ctx) => {
     })
   }
 
-  function actionKey(directory: string, number: number, action: PullRequestAction): string {
+  function actionKey(directory: string, number: number, action: PullRequestAction | IssueAction): string {
     return `${directory}#${number}/${action}`
   }
 
@@ -931,6 +941,47 @@ export default plugin.defineWindow((ctx) => {
       onDone: (reload) => {
         loadList(directory, state, { quiet: state.list.tag === "ready" })
         if (reload !== "failed") Toast.Success(STATUS_DONE[action](item))
+      },
+    })
+  }
+
+  /** The status change of an issue that is on its way to GitHub. Only one runs at a time. */
+  function runningIssueAction(directory: string, number: number): IssueAction | undefined {
+    return ISSUE_ACTIONS.find((action) => posting.has(actionKey(directory, number, action)))
+  }
+
+  async function openIssueMenu(directory: string, state: DirectoryState, issue: IssueDetail, actions: IssueAction[]) {
+    const picked = await Menu.OpenAsync({
+      anchorKey: ACTION_MENU,
+      align: "end",
+      label: "More actions",
+      items: actions.map((action) => ({ id: action, title: ISSUE_ACTION_LABELS[action], danger: true })),
+    })
+    const action = actions.find((action) => action === picked)
+    if (action) return changeIssueStatus(directory, state, issue, action)
+  }
+
+  async function changeIssueStatus(directory: string, state: DirectoryState, issue: IssueDetail, action: IssueAction) {
+    const item = `issue #${issue.number}`
+    if (action !== "reopen") {
+      const confirmed = await Dialog.ConfirmAsync({
+        title: `Close ${item}?`,
+        body: `${issue.title}\n\nThis closes it as ${action === "close" ? "completed" : "not planned"}.`,
+        confirmLabel: ISSUE_ACTION_LABELS[action],
+        destructive: true,
+      })
+      if (!confirmed) return
+    }
+    if (runningIssueAction(directory, issue.number)) return
+    await sendChange(directory, state, {
+      number: issue.number,
+      key: actionKey(directory, issue.number, action),
+      method: "changeIssueStatus",
+      input: { number: issue.number, action },
+      failure: "Could not change the issue's status",
+      onDone: (reload) => {
+        loadIssues(directory, state, { quiet: state.issues?.tag === "ready" })
+        if (reload !== "failed") Toast.Success(ISSUE_DONE[action](item))
       },
     })
   }
@@ -1075,6 +1126,7 @@ export default plugin.defineWindow((ctx) => {
   ): (UiNode | null)[] {
     const { repo } = state
     const { detail } = selected
+    const [main, ...others] = detail.tag === "ready" ? detail.value.statusActions : []
     return [
       backButton(view, () => {
         state.selectedIssue = undefined
@@ -1085,6 +1137,13 @@ export default plugin.defineWindow((ctx) => {
       ...(detail.tag === "ready" && repo
         ? [
             issueHeader(view, detail.value, {
+              action: main && {
+                main,
+                hasMenu: others.length > 0,
+                running: runningIssueAction(directory, selected.number),
+                onMain: () => changeIssueStatus(directory, state, detail.value, main),
+                onMenu: () => openIssueMenu(directory, state, detail.value, others),
+              },
               onAttach: () => attachIssue(repo, detail.value),
               onOpen: openUrl,
             }),

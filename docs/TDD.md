@@ -35,12 +35,13 @@
 11. **Switch branches**: Switch the session's folder to another local or remote branch, or a new one, without ever discarding changes, and pull its new commits (see §6.8).
 12. **Start a PR**: Create the current branch's PR with OpenCode, or push the branch and open GitHub's page for it (see §6.9).
 13. **Delete branches**: Delete local branches that are merged or have no commits of their own, without ever losing commits (see §6.10).
+14. **Issue status**: Close an Issue, as completed or as not planned, or reopen it (see §6.3 D).
 
 ### 1.2 Non-Goals
 Don't add these without an agreed issue.
 - **Split diff mode**: the panel shows a **unified diff only** (`ui.diffView({ diff, mode: "unified" })`), which fits comfortably in a 420pt side panel without requiring a separate file picker or widening the panel via `isWide`.
 - Fork repo switcher (the panel uses `gh repo set-default` / `upstream`).
-- Other write operations on GitHub: replying to a line of code, submitting reviews or approvals, editing or deleting review summaries and inline comments, editing titles or descriptions, closing or reopening issues, and creating issues.
+- Other write operations on GitHub: replying to a line of code, submitting reviews or approvals, editing or deleting review summaries and inline comments, editing titles or descriptions, closing an issue as a duplicate or with a comment, and creating issues.
 - Other Git operations: renaming or merging branches, deleting the current branch, branches with unmerged work or branches on GitHub, checking out a PR, a UI for stashing, and a commit graph.
 - A form to write a PR in the panel. OpenCode and GitHub's own page do that better.
 - Merge extras: auto-merge, admin override, and editing the commit message.
@@ -167,6 +168,7 @@ RPC ID: **`"git-panel"`**
 | `updateComment` | `{ id, body }` | `{}` | Replaces the text of one of the user's conversation comments. |
 | `deleteComment` | `{ id }` | `{}` | Deletes one of the user's conversation comments. |
 | `changePullRequestStatus` | `{ number, action }` | `{}` | `action` is `ready`, `draft`, `close` or `reopen`. The ones the user can use now are in `PullRequestDetail.statusActions`. |
+| `changeIssueStatus` | `{ number, action }` | `{}` | `action` is `close` (as completed), `close-not-planned` or `reopen`. The ones the user can use now are in `IssueDetail.statusActions`. |
 | `mergePullRequest` | `{ number, method, headSha }` | `{}` | `method` is `merge`, `squash` or `rebase`. Merges only if the latest commit is still `headSha`. |
 
 ### 4.3 Declared Typed RPC Errors & GUI Transport Verification
@@ -220,9 +222,11 @@ For `gh api graphql`, pass strings (owner, name, search text) with `-f`, because
 | PR permissions | `gh api graphql --hostname <host> -f owner=<owner> -f name=<name> -F number=<num> -f query=...` | Runs alongside PR detail, as `gh pr view` can't return `viewerCanUpdate`, `viewerCanClose` and `viewerCanReopen`. |
 | PR diff | `gh pr diff <num> -R <repo> --color never` | **No `--patch`**, which outputs per-commit patches instead of the net diff. |
 | Issue detail | `gh issue view <num> -R <repo> --json ...` | |
+| Issue permissions | `gh api graphql --hostname <host> -f owner=<owner> -f name=<name> -F number=<num> -f query=...` | Runs alongside Issue detail, for `viewerCanClose` and `viewerCanReopen`. Uses `issueOrPullRequest`, as an issue link can have a PR's number and `issue` would fail then. |
 | Add comment | `gh api --method POST --hostname <host> repos/<owner>/<repo>/issues/<num>/comments -F body=@-` | The text goes through stdin, so its length and special characters are safe on Windows. |
 | Edit or delete comment | `gh api --method PATCH\|DELETE --hostname <host> repos/<owner>/<repo>/issues/comments/<id>` | Editing adds `-F body=@-`. The ID comes from the end of the comment's URL, and `viewerDidAuthor` tells whose it is. |
 | Change PR status | `gh pr ready <num> -R <repo>` (with `--undo` for a draft), `gh pr close <num> -R <repo>` or `gh pr reopen <num> -R <repo>` | Never passes `--delete-branch`. |
+| Change Issue status | `gh issue close <num> -R <repo> --reason completed\|"not planned"` or `gh issue reopen <num> -R <repo>` | |
 | Merge PR | `gh pr merge <num> -R <repo> --merge\|--squash\|--rebase --match-head-commit <headSha>` | Never passes `--admin`, `--auto` or `--delete-branch`. The repository's own setting decides whether the branch is deleted. |
 
 Also:
@@ -290,7 +294,8 @@ Also:
 #### D. Issue Detail View
 - **Back** button.
 - **Header**: `#45 Title`, state badge, labels, author, assignees and last update.
-- **Actions**: **Investigate in OpenCode** and **Open in Browser**.
+- **Actions**: **Investigate in OpenCode**, the status button and **Open in Browser**.
+- **Status button**: **Close issue** (as completed) with **Close as not planned** in its menu, or **Reopen issue** without a menu. It looks and works like the PR status button (see §6.6): only actions GitHub allows are shown, both ways of closing ask first, and the Issue and the list reload afterwards. Picking the menu item runs it.
 - **No tabs**: the same conversation page as PRs, without the check counts and file totals.
 
 ### 6.4 "Send to OpenCode" & Security Handling (`gui/format.ts`)
