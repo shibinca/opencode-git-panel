@@ -302,6 +302,20 @@ export const GitPanelRpc = Rpc.define({
       output: noData,
       errors,
     },
+    /** Closes an issue, as completed or as not planned, or reopens it. */
+    changeIssueStatus: {
+      input: {
+        type: "object",
+        properties: {
+          number: { type: "integer", minimum: 1 },
+          action: { type: "string", enum: ["close", "close-not-planned", "reopen"] },
+        },
+        required: ["number", "action"],
+        additionalProperties: false,
+      },
+      output: noData,
+      errors,
+    },
     /** Merges a pull request, only if `headSha` is still its latest commit. */
     mergePullRequest: {
       input: {

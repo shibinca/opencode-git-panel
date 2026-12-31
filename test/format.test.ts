@@ -84,6 +84,7 @@ test("issueNote includes the main details inside the untrusted block", () => {
     updatedAt: "2026-01-01T00:00:00Z",
     body: "They should be round.",
     assignees: ["hubot", "octocat"],
+    statusActions: [],
     comments: [{ kind: "comment", author: "hubot", body: "Agreed.", createdAt: "2026-01-01T00:00:00Z" }],
   })
   expect(note).toStartWith("GitHub issue #9 in acme/widgets: https://github.com/acme/widgets/issues/9")

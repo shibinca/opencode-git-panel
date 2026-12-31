@@ -4,6 +4,7 @@ import type {
   CheckSummary,
   Comment,
   FailedCheck,
+  IssueAction,
   IssueDetail,
   IssueFilter,
   IssueList,
@@ -76,6 +77,14 @@ const PERMISSIONS_QUERY = `
 query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) { viewerCanUpdate viewerCanClose viewerCanReopen }
+  }
+}`
+
+// An issue link can have the number of a pull request. `issue` would fail then, and this returns an empty object.
+const ISSUE_PERMISSIONS_QUERY = `
+query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    issueOrPullRequest(number: $number) { ... on Issue { viewerCanClose viewerCanReopen } }
   }
 }`
 
@@ -283,13 +292,20 @@ export function parseIssueList(json: string): Omit<IssueList, "repo"> {
   return { items, hasMore: pageInfo.hasNextPage }
 }
 
-export function parseIssue(json: string): IssueDetail {
+function issueActions(issue: any, permissions: any): IssueAction[] {
+  if (issue.state === "CLOSED") return permissions?.viewerCanReopen ? ["reopen"] : []
+  if (issue.state !== "OPEN") return []
+  return permissions?.viewerCanClose ? ["close", "close-not-planned"] : []
+}
+
+export function parseIssue(json: string, permissionsJson: string): IssueDetail {
   const data = JSON.parse(json)
   return {
     ...parseIssueBase(data),
     labels: data.labels.map((label: any) => label.name),
     body: data.body ?? "",
     assignees: data.assignees.map(login),
+    statusActions: issueActions(data, JSON.parse(permissionsJson).data.repository.issueOrPullRequest),
     comments: parseComments(data.comments, [], []),
   }
 }
@@ -341,6 +357,13 @@ function queryList(cwd: string, repo: RepoInfo, query: string, state: string): P
   return run("gh", [...args, "-f", `query=${query}`], cwd)
 }
 
+/** Asks what the user is allowed to do with one pull request or issue. */
+function queryPermissions(cwd: string, repo: RepoInfo, query: string, number: number): Promise<string> {
+  const [owner, name] = repo.nameWithOwner.split("/")
+  const variables = ["-f", `owner=${owner}`, "-f", `name=${name}`, "-F", `number=${number}`]
+  return run("gh", ["api", "graphql", "--hostname", repo.host, ...variables, "-f", `query=${query}`], cwd)
+}
+
 /** Builds a GitHub search. In a search, "closed" includes merged pull requests, so leave those out. */
 export function searchText(repo: string, type: "pr" | "issue", state: string, text: string): string {
   const filter = state === "all" ? "" : state === "closed" && type === "pr" ? "is:closed is:unmerged" : `is:${state}`
@@ -388,7 +411,23 @@ export async function listIssues(cwd: string, state: IssueFilter, text = "", for
 export async function getIssue(cwd: string, number: number): Promise<IssueDetail> {
   const repo = await getRepoInfo(cwd)
   const repoFlag = `${repo.host}/${repo.nameWithOwner}`
-  return parseIssue(await run("gh", ["issue", "view", String(number), "-R", repoFlag, "--json", ISSUE_FIELDS], cwd))
+  const [json, permissionsJson] = await Promise.all([
+    run("gh", ["issue", "view", String(number), "-R", repoFlag, "--json", ISSUE_FIELDS], cwd),
+    queryPermissions(cwd, repo, ISSUE_PERMISSIONS_QUERY, number),
+  ])
+  return parseIssue(json, permissionsJson)
+}
+
+const ISSUE_COMMANDS: Record<IssueAction, string[]> = {
+  close: ["close", "--reason", "completed"],
+  "close-not-planned": ["close", "--reason", "not planned"],
+  reopen: ["reopen"],
+}
+
+export async function changeIssueStatus(cwd: string, number: number, action: IssueAction): Promise<void> {
+  const repo = await getRepoInfo(cwd)
+  const repoFlag = `${repo.host}/${repo.nameWithOwner}`
+  await run("gh", ["issue", ...ISSUE_COMMANDS[action], String(number), "-R", repoFlag], cwd)
 }
 
 /** Comments on a pull request or an issue. GitHub numbers them together and uses one endpoint for both. */
@@ -449,14 +488,12 @@ export async function getPullRequest(cwd: string, number: number): Promise<PullR
   const repo = await getRepoInfo(cwd)
   const repoFlag = `${repo.host}/${repo.nameWithOwner}`
   const inlinePath = `repos/${repo.nameWithOwner}/pulls/${number}/comments?per_page=100`
-  const [owner, name] = repo.nameWithOwner.split("/")
-  const permissionArgs = ["-f", `owner=${owner}`, "-f", `name=${name}`, "-F", `number=${number}`, "-f", `query=${PERMISSIONS_QUERY}`]
   const [json, inlineJson, checksJson, permissionsJson] = await Promise.all([
     run("gh", ["pr", "view", String(number), "-R", repoFlag, "--json", PULL_REQUEST_FIELDS], cwd),
     run("gh", ["api", "--hostname", repo.host, inlinePath, "--paginate"], cwd),
     // `gh pr view` also returns older runs of a check that ran again. This keeps only the latest.
     run("gh", ["pr", "checks", String(number), "-R", repoFlag, "--json", "bucket,name,workflow,link"], cwd).catch(noChecks),
-    run("gh", ["api", "graphql", "--hostname", repo.host, ...permissionArgs], cwd),
+    queryPermissions(cwd, repo, PERMISSIONS_QUERY, number),
   ])
   return parsePullRequest(json, inlineJson, checksJson, permissionsJson)
 }

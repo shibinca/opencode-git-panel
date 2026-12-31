@@ -3,6 +3,9 @@ export type MergeMethod = "merge" | "squash" | "rebase"
 /** A change to a pull request's status. "draft" converts it back to a draft. */
 export type StatusAction = "ready" | "draft" | "close" | "reopen"
 
+/** A change to an issue's status. "close" closes it as completed. */
+export type IssueAction = "close" | "close-not-planned" | "reopen"
+
 export interface RepoInfo {
   host: string
   nameWithOwner: string
@@ -203,6 +206,8 @@ export interface IssueSummary extends IssueBase {
 export interface IssueDetail extends IssueBase {
   body: string
   assignees: string[]
+  /** The status changes the user can make now, the main one first. */
+  statusActions: IssueAction[]
   /** Oldest first. */
   comments: Comment[]
 }

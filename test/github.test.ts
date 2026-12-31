@@ -198,6 +198,8 @@ describe("issues", () => {
     updatedAt: "2026-01-02T00:00:00Z",
   }
 
+  const permissions = (allowed: object | null) => JSON.stringify({ data: { repository: { issueOrPullRequest: allowed } } })
+
   test("parses a list row", () => {
     const node = { ...base, author: null, comments: { totalCount: 2 }, labels: { nodes: [{ name: "bug" }] } }
     const json = JSON.stringify({ data: { repository: { issues: { pageInfo: { hasNextPage: false }, nodes: [node] } } } })
@@ -232,18 +234,35 @@ describe("issues", () => {
         { author: { login: "hubot" }, body: "No URL", createdAt: "2026-01-04T00:00:00Z", viewerDidAuthor: true },
       ],
     })
-    expect(parseIssue(json)).toEqual({
+    expect(parseIssue(json, permissions({ viewerCanClose: false, viewerCanReopen: false }))).toEqual({
       ...base,
       author: "octocat",
       labels: ["bug"],
       body: "They should be round.",
       assignees: ["hubot"],
+      statusActions: [],
       comments: [
         { kind: "comment", author: "hubot", body: "On it", createdAt: "2026-01-02T00:00:00Z", ownId: 8004269043 },
         { kind: "comment", author: "octocat", body: "Thanks", createdAt: "2026-01-03T00:00:00Z" },
         { kind: "comment", author: "hubot", body: "No URL", createdAt: "2026-01-04T00:00:00Z" },
       ],
     })
+  })
+
+  test("offers only the status changes that fit and are allowed", () => {
+    const actions = (state: string, allowed: object | null) => {
+      const data = { ...base, state, author: null, labels: [], assignees: [], comments: [] }
+      return parseIssue(JSON.stringify(data), permissions(allowed)).statusActions
+    }
+    const all = { viewerCanClose: true, viewerCanReopen: true }
+    expect(actions("OPEN", all)).toEqual(["close", "close-not-planned"])
+    expect(actions("CLOSED", all)).toEqual(["reopen"])
+    expect(actions("OPEN", { ...all, viewerCanClose: false })).toEqual([])
+    expect(actions("CLOSED", { ...all, viewerCanReopen: false })).toEqual([])
+    // The number of a pull request.
+    expect(actions("OPEN", {})).toEqual([])
+    expect(actions("MERGED", all)).toEqual([])
+    expect(actions("OPEN", null)).toEqual([])
   })
 })
 

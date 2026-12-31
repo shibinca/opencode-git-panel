@@ -6,6 +6,7 @@ import type {
   Comment,
   DeletableBranch,
   FailedCheck,
+  IssueAction,
   IssueDetail,
   IssueFilter,
   IssueSummary,
@@ -47,6 +48,12 @@ export const STATUS_LABELS: Record<StatusAction, string> = {
   draft: "Convert to draft",
   close: "Close PR",
   reopen: "Reopen PR",
+}
+
+export const ISSUE_ACTION_LABELS: Record<IssueAction, string> = {
+  close: "Close issue",
+  "close-not-planned": "Close as not planned",
+  reopen: "Reopen issue",
 }
 
 /** The key of the arrow that opens the menu of the action button. */
@@ -415,21 +422,21 @@ function detailHeader(
   ])
 }
 
-type ActionProps = {
-  main: PullRequestAction
-  /** The merge method the button uses. Missing when the user can't merge in this repository. */
-  method?: MergeMethod
+type ActionProps<Action> = {
+  main: Action
   hasMenu: boolean
   /** The action on its way to GitHub. */
-  running?: PullRequestAction
+  running?: Action
   onMain: () => void
   onMenu: () => void
 }
 
 /** A button the height of a small `ui.button`, with an arrow for other actions. Merging is soft green, a status change has a blue outline. */
-function actionButton(view: View, props: ActionProps & { blocked: boolean }): UiNode {
-  const { main, method, hasMenu, running, blocked } = props
-  const label = (action: PullRequestAction) => (action === "merge" ? (method ? MERGE_LABELS[method] : "") : STATUS_LABELS[action])
+function actionButton<Action extends string>(
+  view: View,
+  props: ActionProps<Action> & { label: (action: Action) => string; blocked?: boolean },
+): UiNode {
+  const { main, label, hasMenu, running, blocked = false } = props
   if (running) return ui.button({ text: label(running), icon: running === "merge" ? "branch" : undefined, size: "small", loading: true })
   const isGreen = main === "merge" && !blocked
   const color = isGreen ? "status-success" : blocked ? "text-base" : "text-strong"
@@ -469,7 +476,10 @@ export function pullRequestHeader(
   pr: PullRequestDetail,
   props: HeaderProps & {
     /** Missing when the user can't change this pull request. */
-    action?: ActionProps
+    action?: ActionProps<PullRequestAction> & {
+      /** The merge method the button uses. Missing when the user can't merge in this repository. */
+      method?: MergeMethod
+    }
     /** Missing when OpenCode can't resolve the conflicts here, or there are none. */
     onResolve?: () => void
     tab: DetailTab
@@ -478,6 +488,7 @@ export function pullRequestHeader(
 ): UiNode {
   const { action, onResolve } = props
   const blocker = action?.main === "merge" ? mergeBlocker(pr) : undefined
+  const label = (name: PullRequestAction) => (name === "merge" ? (action?.method ? MERGE_LABELS[action.method] : "") : STATUS_LABELS[name])
   return detailHeader(
     view,
     pr,
@@ -488,7 +499,7 @@ export function pullRequestHeader(
         hasConflicts(pr) ? ui.badge({ text: "Conflicts", variant: "danger" }) : null,
       ],
       info: `@${pr.author} · ${pr.headRefName} → ${pr.baseRefName} · updated ${relativeTime(pr.updatedAt, Date.now())}`,
-      actionButton: action ? actionButton(view, { ...action, blocked: blocker !== undefined }) : null,
+      actionButton: action ? actionButton(view, { ...action, label, blocked: blocker !== undefined }) : null,
       // A draft, or a pull request the user can't merge, has no blocker but can have conflicts.
       note: blocker ? `Can't merge: ${blocker}` : onResolve && `Has conflicts with ${pr.baseRefName}`,
       // Like the badge. Other reasons, such as running checks, are less serious.
@@ -509,7 +520,15 @@ export function pullRequestHeader(
   )
 }
 
-export function issueHeader(view: View, issue: IssueDetail, props: HeaderProps): UiNode {
+export function issueHeader(
+  view: View,
+  issue: IssueDetail,
+  props: HeaderProps & {
+    /** Missing when the user can't change this issue. */
+    action?: ActionProps<IssueAction>
+  },
+): UiNode {
+  const { action } = props
   const assignees = issue.assignees.map((login) => `@${login}`).join(", ") || "nobody"
   return detailHeader(
     view,
@@ -517,6 +536,7 @@ export function issueHeader(view: View, issue: IssueDetail, props: HeaderProps):
     {
       badges: [stateBadge(issue)],
       info: `@${issue.author} · assigned to ${assignees} · updated ${relativeTime(issue.updatedAt, Date.now())}`,
+      actionButton: action ? actionButton(view, { ...action, label: (name) => ISSUE_ACTION_LABELS[name] }) : null,
       sendLabel: "Investigate in OpenCode",
     },
     props,
