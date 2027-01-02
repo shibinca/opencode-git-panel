@@ -1,7 +1,7 @@
 #:schema ../node_modules/@opencode/plugin/gui-experimental/plugin.schema.json
 id = "git-panel"
 name = "Git Panel"
-version = "0.5.0"
+version = "0.6.0"
 contract = "1.22"
 entry = "init.ts"
 description = "GitHub PRs and Issues in a side panel."
